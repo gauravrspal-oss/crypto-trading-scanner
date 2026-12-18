@@ -74,7 +74,7 @@ function connect(symbols){
   nextSocket=performance.now()+Math.min(30000,1000*2**Math.min(5,backoff++))};
 }
 function guard(x,t){
- const result=(status,reason,price=null)=>({status,reason,price,ready:false});
+ const result=(status,reason,price=null,quoteTime=null)=>({status,reason,price,quoteTime,ready:false});
  if(x.status==='INVALIDATED')retired.add(key(x));
  if(retired.has(key(x)))return result('INVALIDATED','Stop or target already reached');
  if(!active||paused||!reply||t>=x.expires||t>=x.decision_expires||t<x.candle_close)
@@ -82,19 +82,20 @@ function guard(x,t){
  const q=tape.get(x.symbol), same=q&&q.edge===x.candle_close;
  const use=same&&q.time>=x.quote_time&&q.time>t-6;
  const b=use?q.bid:x.bid,a=use?q.ask:x.ask,d=x.direction,p=d===1?a:b;
- if(!isReady(x))return result(x.status,x.reasons.join(' · '),p);
+ const quoteTime=use?q.time:x.quote_time;
+ if(!isReady(x))return result(x.status,x.reasons.join(' · '),p,quoteTime);
  if(!(b>0&&a>=b&&x.stop>0&&x.target>0&&x.atr>0))return result('EXPIRED','Quote unavailable');
  const hi=Math.max(x.high,a,same?q.high:-Infinity),lo=Math.min(x.low,b,same?q.low:Infinity);
  if(lo<=Math.min(x.stop,x.target)||hi>=Math.max(x.stop,x.target)){
   retired.add(key(x));return result('INVALIDATED','Stop or target already reached',p);
  }
  const limits=reply.limits, drift=d*(p-x.price)/x.atr;
- if((a-b)/((a+b)/2)>limits.spread)return result('NO TRADE','Spread above 0.10%',p);
+ if((a-b)/((a+b)/2)>limits.spread)return result('NO TRADE','Spread above 0.10%',p,quoteTime);
  if(drift < -limits.against||(same&&q.tradeTime>=x.checked&&d*(q.last-x.price)<-limits.against*x.atr))
-  return result('WAIT FOR ENTRY','Price turned against the setup',p);
- if(drift>limits.chase||Math.abs(p-x.mean)>2.5*x.atr)return result('WAIT FOR ENTRY','Move extended',p);
- if((d===1?hi-b:a-lo)>limits.pullback*x.atr)return result('WAIT FOR ENTRY','Intraminute reversal',p);
- return {ready:true,status:x.status,reason:'',price:p};
+  return result('WAIT FOR ENTRY','Price turned against the setup',p,quoteTime);
+ if(drift>limits.chase||Math.abs(p-x.mean)>2.5*x.atr)return result('WAIT FOR ENTRY','Move extended',p,quoteTime);
+ if((d===1?hi-b:a-lo)>limits.pullback*x.atr)return result('WAIT FOR ENTRY','Intraminute reversal',p,quoteTime);
+ return {ready:true,status:x.status,reason:'',price:p,quoteTime};
 }
 function presentation(o,t){
  const x=o.data, missing=o.missingSince!=null;
@@ -148,6 +149,21 @@ function graph(o,x,valid){
 function keepInReady(o,t){
  return o.readyCycle!=null&&o.readyCycle===displayedCycle&&t<reply.next_decision_at;
 }
+// Display only: keep the last accepted quote on this card, never feed it into guard().
+function showQuote(o,v,t,dir,inactiveInReady,terminal){
+ const side=dir==='long'?'Ask':'Bid';
+ if(!terminal&&!v.refreshing&&Number.isFinite(v.price)&&v.price>0&&Number.isFinite(v.quoteTime)){
+  if(o.lastQuote?.side!==side||v.quoteTime>=o.lastQuote.time)o.lastQuote={side,price:v.price,time:v.quoteTime};
+ }
+ const last=o.lastQuote;
+ if(v.refreshing&&v.status!=='INVALIDATED'&&last?.side===side){
+  o.quote.textContent='Last seen '+side.toLowerCase()+' '+fmt(last.price);
+  o.age.textContent=Math.max(0,Math.floor(t-last.time))+'s ago · Not live';
+ }else{
+  o.quote.textContent=side+'  '+fmt(inactiveInReady?null:v.price);
+  o.age.textContent=v.refreshing?'Refreshing data':Math.max(0,Math.floor(t-o.data.candle_close))+'s since close';
+ }
+}
 function display(){
  if(!reply)return;
  let shown=0,live=0;const t=now();
@@ -167,8 +183,7 @@ function display(){
   if(!o.a.hidden)shown++;
   o.badge.className=v.ready?'badge ready':'badge';
   o.badge.textContent=v.ready?'READY':'WATCHING';
-  o.quote.textContent=(dir==='long'?'Ask  ':'Bid  ')+fmt(inactiveInReady?null:v.price);
-  o.age.textContent=v.refreshing?'Refreshing data':Math.max(0,Math.floor(t-x.candle_close))+'s since close';
+  showQuote(o,v,t,dir,inactiveInReady,terminal);
   o.levels.hidden=!v.ready;
   o.entry.textContent=v.ready?fmt(v.price):'';o.stop.textContent=v.ready?fmt(x.stop):'';o.target.textContent=v.ready?fmt(x.target):'';
   o.note.textContent=v.ready?'Ref. '+fmt(x.price)+' · Expires in '+Math.max(0,Math.ceil(x.expires-t))+'s':
