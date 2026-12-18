@@ -20,7 +20,7 @@ REFRESH_SECS = 4
 ACTIVE_SECS = 20
 MAX_MARKETS = 100
 SHORTLIST = 4
-# Paper-trade guardrails, measured in units of the last completed 1m ATR.
+# Simulated-trade guardrails, measured in units of the last completed 1m ATR.
 AGAINST, CHASE, PULLBACK = 0.20, 0.35, 0.50
 http = threading.local()
 cooldown = 0.0
@@ -423,7 +423,7 @@ def home():
 HTML = r"""<!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#0b1016"><title>Scalp360 | V6 market scanner</title>
+<meta name="theme-color" content="#0b1016"><title>Scalp360 | Crypto trading scanner</title>
 <script>
 (function(){
  let theme;
@@ -464,18 +464,18 @@ a{font-size:13px;text-decoration:none;color:var(--link);padding:4px 0}a:hover{te
 </style></head>
 <body><main><header>
 <div class="brand"><svg class="logo" viewBox="0 0 34 34" fill="none" aria-hidden="true"><rect width="34" height="34" rx="10" fill="#66e4bc"/><path d="M6 22l7-9 5 6 9-11M20 8h7v7" stroke="#09251d" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/></svg>Scalp360 <span class="version">V6.1</span></div>
-<div class="header-actions"><button id="theme-toggle" class="theme-toggle" type="button" aria-label="Switch to light theme" title="Switch theme"></button><span class="tag">Paper trading</span></div></header>
+<div class="header-actions"><button id="theme-toggle" class="theme-toggle" type="button" aria-label="Switch to light theme" title="Switch theme"></button><span class="tag">Crypto trading</span></div></header>
 <div class="hero row"><div><h1>Market scanner</h1><p class="sub">Delta India · Top 100 perpetuals · 1m / 5m</p></div><button id="go">Start scan</button></div>
 <div id="info" role="status"><span id="light"></span><span id="state">Scan paused</span><span id="feed"></span></div>
 <div class="track"><div id="bar"></div></div>
 <nav aria-label="Signal filter"><button data-filter="all" aria-pressed="true">All</button><button data-filter="long">Long</button><button data-filter="short">Short</button><button data-filter="ready">Ready</button></nav>
 <div id="empty">Start a scan to check both sides of the market.</div>
 <div id="grid"></div>
-<footer>For paper trading only. Prices can change after any check. A score measures direction strength, not the chance of a profit. No orders are placed.
-<details><summary>How the timing checks work</summary>
+<footer>Crypto market scanner for simulated trading only. Prices can change between checks. A score measures direction strength, not the chance of a profit. No live orders are placed.
+<details><summary>How the crypto scanner works</summary>
 <p>The model uses completed candles with 60% price action and 40% candle-based volume pressure. Pressure uses candle volume and direction as a proxy. The chart shows the last 30 one-minute closes. ATR % uses 5-minute candles.</p>
 <p>Trade-ready levels expire at the next minute or after 10 seconds without fresh checks. Watch cards can stay visible while fresh data is checked. The scanner checks the current bid, ask and traded range. A wide spread, a price reversal or a move too far from the reference close can block a setup. Live quotes can update between server checks.</p>
-<p>The paper entry uses the ask for longs and bid for shorts. The original stop and target use the reference close and a 0.20% estimated round-trip cost. Actual execution and costs vary.</p></details></footer>
+<p>The simulated entry uses the ask for longs and bid for shorts. The original stop and target use the reference close and a 0.20% estimated round-trip cost. Actual execution and costs vary.</p></details></footer>
 </main>
 <script>
 'use strict';
@@ -606,7 +606,7 @@ function create(x){
  a.append(head,line,chart,stats,pressure,levels,note,links);
  return {a,side,badge,quote,age,chart,levels,note,pressure,
   score:metric(stats,'Strength'),volume:metric(stats,'Rel. volume'),atr:metric(stats,'5m ATR'),
-  entry:metric(levels,'Paper entry'),stop:metric(levels,'Stop'),target:metric(levels,'Target')};
+  entry:metric(levels,'Simulated entry'),stop:metric(levels,'Stop'),target:metric(levels,'Target')};
 }
 function graph(o,x,valid){
  const id=[x.candle_close,x.direction,x.price,valid,x.stop,x.target].join('|');

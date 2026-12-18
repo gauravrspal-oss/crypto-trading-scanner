@@ -36,6 +36,14 @@ class TimingTest(unittest.TestCase):
         self.assertIn("localStorage.setItem('scalp360-theme',theme)", html)
         self.assertIn("window.matchMedia('(prefers-color-scheme: light)')", html)
 
+    def test_crypto_trading_copy_keeps_simulation_context(self):
+        html = app.app.test_client().get('/').get_data(as_text=True)
+        self.assertIn('<title>Scalp360 | Crypto trading scanner</title>', html)
+        self.assertIn('>Crypto trading</span>', html)
+        self.assertIn('simulated trading only', html)
+        self.assertIn('No live orders are placed.', html)
+        self.assertIn("metric(levels,'Simulated entry')", html)
+
     def check(self, d=1, tick=None, change=None, start=EDGE+1, end=EDGE+2):
         plan, forming, _ = sample(d)
         forming.update(change or {})
