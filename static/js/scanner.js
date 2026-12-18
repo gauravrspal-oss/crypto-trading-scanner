@@ -151,7 +151,10 @@ function display(){
  for(const [symbol,o] of nodes){
   if(o.missingSince!=null&&t-o.missingSince>=WATCH_GRACE){o.a.remove();nodes.delete(symbol);continue}
   const x=o.data, v=presentation(o,t), dir=x.direction===1?'long':'short';
-  if(v.status==='INVALIDATED'){retired.add(key(x));o.a.remove();nodes.delete(symbol);continue}
+  if(v.status==='INVALIDATED'||v.status==='EXPIRED'){
+   if(v.status==='INVALIDATED')retired.add(key(x));
+   o.a.remove();nodes.delete(symbol);continue
+  }
   if(!v.refreshing&&tape.get(x.symbol)?.time>t-6)live++;
   if(!v.refreshing)fresh++;
   const readyCandidate=v.ready||v.status==='CHECKING';
@@ -176,11 +179,11 @@ function display(){
 function render(d){
  reply=d;
  const incoming=[...d.bullish,...d.bearish];
- for(const x of incoming)if(x.status==='INVALIDATED'){
-  retired.add(key(x));
+ for(const x of incoming)if(x.status==='INVALIDATED'||x.status==='EXPIRED'){
+  if(x.status==='INVALIDATED')retired.add(key(x));
   const o=nodes.get(x.symbol);if(o){o.a.remove();nodes.delete(x.symbol)}
  }
- const rows=incoming.filter(x=>x.status!=='INVALIDATED');
+ const rows=incoming.filter(x=>x.status!=='INVALIDATED'&&x.status!=='EXPIRED');
  const symbols=new Set(rows.map(x=>x.symbol)),t=now();
  const cycle=d.decision_cycle;
  if(displayedCycle!==cycle){
