@@ -19,6 +19,7 @@ themeToggle.addEventListener('click',()=>{
 const nodes=new Map(), tape=new Map(), retired=new Set();
 const WATCH_GRACE=10; // Display only; never extends a usable quote or setup.
 const STATUS_POLL_MS=4000;
+const READY_HOLD_MS=8000, MAX_OBSERVATION_GAP_MS=1500, MIN_OPEN_WINDOW_SECS=5;
 const fmt=n=>Number.isFinite(n)?Number(n.toPrecision(9)).toString():'—';
 const hms=t=>new Date(t*1000).toLocaleTimeString([],{hour12:false});
 const countdown=seconds=>Math.floor(seconds/60)+'m '+String(seconds%60).padStart(2,'0')+'s';
@@ -68,7 +69,12 @@ function connect(symbols){
    if(tick>=(q.tradeTime||0)){q.last=last;q.tradeTime=tick}
   }else return;
   lastMessage=performance.now();backoff=0;tape.set(o.sy,q);
-  if(isReady(card))guard(card,t);
+  const node=nodes.get(o.sy);
+  if(node&&isReady(card)&&!guard(card,t).ready){
+   const wasPublished=node.confirmation?.published;
+   node.confirmation=null;
+   if(wasPublished)display();
+  }
  };
  ws.onerror=()=>ws.close();
  ws.onclose=()=>{if(ws!==socket)return;socket=null;subscriptions='';tape.clear();
@@ -176,9 +182,30 @@ function setupDetails(x,price,limits,costRate){
  const ratio=Number.isFinite(costRate)&&risk>0?'Est. net R/R '+(reward/risk).toFixed(2)+'×':'';
  return [band,ratio].filter(Boolean).join(' · ');
 }
+// Require sustained eligibility and a newer quote before promoting a card.
+function confirmVisibleReady(o,v,t,clock){
+ if(!v.ready||!Number.isFinite(v.quoteTime)){
+  o.confirmation=null;
+  return v.ready?{...v,ready:false,reason:'Waiting for a fresh quote'}:v;
+ }
+ const previous=o.confirmation;
+ const setup=o.decisionCycle+'|'+o.data.direction;
+ if(!previous||previous.setup!==setup||clock-previous.seen>MAX_OBSERVATION_GAP_MS){
+  o.confirmation={setup,since:clock,seen:clock,firstQuote:v.quoteTime,published:false};
+ }else{
+  previous.seen=clock;
+  const remaining=Math.min(o.data.expires,o.data.decision_expires)-t;
+  if(!previous.published&&clock-previous.since>=READY_HOLD_MS
+    &&v.quoteTime>previous.firstQuote&&remaining>=MIN_OPEN_WINDOW_SECS){
+   previous.published=true;
+  }
+ }
+ return o.confirmation.published?v:{...v,ready:false,reason:'Confirming a stable quote'};
+}
 function display(){
  if(!reply)return;
  let shown=0,live=0;const t=now();
+ const clock=performance.now();
  const historical=snapshotHold||paused||(reply.next_decision_at>0&&t>=reply.next_decision_at);
  let fresh=0;
  for(const [symbol,o] of nodes){
@@ -186,7 +213,8 @@ function display(){
   if(!historical&&!keep&&o.missingSince!=null&&t-o.missingSince>=WATCH_GRACE){o.a.remove();nodes.delete(symbol);continue}
   const x=o.data, dir=x.direction===1?'long':'short';
   const invalid=x.status==='INVALIDATED'||retired.has(key(x));
-  const v=historical?{ready:false,refreshing:true,price:null,status:invalid?'INVALIDATED':'EXPIRED',reason:''}:presentation(o,t);
+  const raw=historical?{ready:false,refreshing:true,price:null,status:invalid?'INVALIDATED':'EXPIRED',reason:''}:presentation(o,t);
+  const v=confirmVisibleReady(o,raw,t,clock);
   const terminal=v.status==='INVALIDATED'||v.status==='EXPIRED';
   if(v.ready)o.readyCycle=displayedCycle;
   if(!historical&&v.status==='INVALIDATED'&&!keep){o.a.remove();nodes.delete(symbol);continue}
