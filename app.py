@@ -442,8 +442,9 @@ small,.muted,footer{color:var(--muted);font-size:13px}.tag{font-size:11px;text-t
 h1,h2,p{margin:0}h1{font-size:clamp(24px,4vw,36px);letter-spacing:-1.2px;line-height:1.2;margin-bottom:6px}
 .hero{margin:30px 0 21px;flex-wrap:wrap;gap:16px}button,a{touch-action:manipulation}button{color:var(--muted);font:inherit;cursor:pointer;background:none;border:1px solid var(--line);padding:9px 15px;border-radius:10px;white-space:nowrap}
 button.theme-toggle{width:42px;height:42px;padding:0;display:grid;place-items:center;font-size:18px;line-height:1}
-button:focus-visible,a:focus-visible{outline:3px solid #7fbfff;outline-offset:3px}#go{color:#09251d;background:var(--mint);border-color:var(--mint);font-weight:700;min-width:132px;padding:12px 20px}
-#go.on{background:#192731;color:#c2d6e6;border-color:#344652}.sub{font-size:13px;color:var(--muted)}
+button:focus-visible,a:focus-visible{outline:3px solid #7fbfff;outline-offset:3px}.auto-refresh{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:13px;border:1px solid var(--line);border-radius:10px;padding:10px 14px;white-space:nowrap}
+.auto-refresh:before{content:"";width:8px;height:8px;background:var(--mint);border-radius:50%}.auto-refresh.paused:before{background:var(--gold)}
+.sub{font-size:13px;color:var(--muted)}
 #info{display:flex;align-items:center;gap:8px;color:var(--info);font-size:13px;flex-wrap:wrap}
 #light{width:8px;height:8px;background:var(--gold);border-radius:10px}#light.ok{background:var(--mint)}
 .track{height:3px;background:var(--track);border-radius:6px;margin:12px 0 18px;overflow:hidden}#bar{background:var(--mint);width:0;height:100%;transition:width .25s}
@@ -460,16 +461,16 @@ h2{font-size:20px;letter-spacing:-.5px;overflow-wrap:anywhere}.badge{font-size:1
 .levels{background:var(--levels);border-radius:10px;padding:10px;margin-top:12px}.levels .metric:nth-child(2) b{color:var(--rose)}.levels .metric:nth-child(3) b{color:var(--mint)}
 article>.age{margin-top:7px}.note{font-size:13px;color:var(--note);margin-top:12px}.links{border-top:1px solid var(--line);margin-top:14px;padding-top:12px;flex-wrap:wrap}
 a{font-size:13px;text-decoration:none;color:var(--link);padding:4px 0}a:hover{text-decoration:underline}.links a:first-child{font-weight:650}footer{border-top:1px solid var(--line);margin-top:26px;padding-top:17px;line-height:1.6}summary{cursor:pointer;color:var(--text);margin:8px 0}
-[hidden]{display:none!important}@media(max-width:720px){#grid{grid-template-columns:1fr;gap:12px}main{padding:0 15px 32px}header{height:60px}.hero{margin:22px 0 17px}article{padding:15px}.tag{font-size:10px}.brand{font-size:19px}nav button{padding:8px 12px}#go{width:100%}}
+[hidden]{display:none!important}@media(max-width:720px){#grid{grid-template-columns:1fr;gap:12px}main{padding:0 15px 32px}header{height:60px}.hero{margin:22px 0 17px}article{padding:15px}.tag{font-size:10px}.brand{font-size:19px}nav button{padding:8px 12px}}
 </style></head>
 <body><main><header>
 <div class="brand"><svg class="logo" viewBox="0 0 34 34" fill="none" aria-hidden="true"><rect width="34" height="34" rx="10" fill="#66e4bc"/><path d="M6 22l7-9 5 6 9-11M20 8h7v7" stroke="#09251d" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/></svg>Scalp360 <span class="version">V6.1</span></div>
 <div class="header-actions"><button id="theme-toggle" class="theme-toggle" type="button" aria-label="Switch to light theme" title="Switch theme"></button><span class="tag">Crypto trading</span></div></header>
-<div class="hero row"><div><h1>Market scanner</h1><p class="sub">Delta India · Top 100 perpetuals · 1m / 5m</p></div><button id="go">Start scan</button></div>
-<div id="info" role="status"><span id="light"></span><span id="state">Scan paused</span><span id="feed"></span></div>
+<div class="hero row"><div><h1>Market scanner</h1><p class="sub">Delta India · Top 100 perpetuals · 1m / 5m</p></div><span id="auto-refresh" class="auto-refresh" role="status" aria-live="polite">Auto-refresh on</span></div>
+<div id="info" role="status"><span id="light"></span><span id="state">Connecting to Delta…</span><span id="feed"></span></div>
 <div class="track"><div id="bar"></div></div>
 <nav aria-label="Signal filter"><button data-filter="all" aria-pressed="true">All</button><button data-filter="long">Long</button><button data-filter="short">Short</button><button data-filter="ready">Ready</button></nav>
-<div id="empty">Start a scan to check both sides of the market.</div>
+<div id="empty">Loading the latest market data…</div>
 <div id="grid"></div>
 <footer>Crypto market scanner for simulated trading only. Prices can change between checks. A score measures direction strength, not the chance of a profit. No live orders are placed.
 <details><summary>How the crypto scanner works</summary>
@@ -695,23 +696,31 @@ async function poll(id,first=false){
   if(reply)render({...reply,bullish:[],bearish:[],error:'Connection interrupted. Retrying…'});
   else clearView('Connection interrupted. Retrying…');
  }}
- finally{clearTimeout(abort);if(active&&!paused&&id===generation)timer=setTimeout(()=>poll(id),1600)}
+ finally{
+  clearTimeout(abort);
+  if(id===generation){
+   if(active&&!paused)timer=setTimeout(()=>poll(id),1600)
+  }
+ }
 }
 function startOrPause(){
  generation++;clearTimeout(timer);controller?.abort();
  paused=document.hidden||!navigator.onLine;
- el('go').textContent=active?'Pause scan':'Start scan';el('go').className=active?'on':'';
- clearView(!active?'Start a scan to check both sides of the market.':paused?'Checks paused until you return online.':'Checking prices and candles…');
+ const hidden=document.hidden,online=navigator.onLine;
+ el('auto-refresh').textContent=hidden?'Paused in background':!online?'Waiting for connection':'Auto-refresh on';
+ el('auto-refresh').className=paused?'auto-refresh paused':'auto-refresh';
+ clearView(!active?'Loading the latest market data…':paused?hidden?'Updates pause while this tab is in the background.':'Checks paused until you are online.':'Checking prices and candles…');
  if(active&&!paused){el('state').textContent='Scanning…';poll(generation,true)}
 }
-el('go').onclick=()=>{active=!active;startOrPause()};
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
  filter=b.dataset.filter;document.querySelectorAll('nav button').forEach(n=>n.setAttribute('aria-pressed',String(n===b)));display()
 });
 document.addEventListener('visibilitychange',startOrPause);
-for(const name of ['online','offline','pageshow'])window.addEventListener(name,()=>{if(active)startOrPause()});
-window.addEventListener('pagehide',()=>{paused=true;generation++;controller?.abort();clearTimeout(timer);clearView('Paused')});
+for(const name of ['online','offline'])window.addEventListener(name,()=>{if(active)startOrPause()});
+window.addEventListener('pageshow',()=>{if(active&&paused)startOrPause()});
+window.addEventListener('pagehide',()=>{paused=true;el('auto-refresh').textContent='Paused in background';el('auto-refresh').className='auto-refresh paused';generation++;controller?.abort();clearTimeout(timer);clearView('Paused')});
 setInterval(display,250);
+active=true;startOrPause();
 </script></body></html>"""
 
 if __name__ == '__main__':

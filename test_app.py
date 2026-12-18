@@ -44,6 +44,15 @@ class TimingTest(unittest.TestCase):
         self.assertIn('No live orders are placed.', html)
         self.assertIn("metric(levels,'Simulated entry')", html)
 
+    def test_scanner_auto_starts_with_live_status(self):
+        html = app.app.test_client().get('/').get_data(as_text=True)
+        self.assertIn('id="auto-refresh" class="auto-refresh"', html)
+        self.assertIn('>Auto-refresh on</span>', html)
+        self.assertIn('active=true;startOrPause();', html)
+        self.assertIn('Paused in background', html)
+        self.assertNotIn('Start scan', html)
+        self.assertNotIn('Refresh now', html)
+
     def check(self, d=1, tick=None, change=None, start=EDGE+1, end=EDGE+2):
         plan, forming, _ = sample(d)
         forming.update(change or {})
