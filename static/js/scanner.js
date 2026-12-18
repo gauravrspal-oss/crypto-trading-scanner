@@ -23,6 +23,7 @@ const fmt=n=>Number.isFinite(n)?Number(n.toPrecision(9)).toString():'—';
 const hms=t=>new Date(t*1000).toLocaleTimeString([],{hour12:false});
 const countdown=seconds=>Math.floor(seconds/60)+'m '+String(seconds%60).padStart(2,'0')+'s';
 let active=false, paused=false, filter='all', generation=0, reply=null, server=0, mark=0, wall=0, displayedCycle=null;
+let snapshotHold=false;
 let socket=null, subscriptions='', timer, controller, backoff=0, lastMessage=0, nextSocket=0;
 const now=()=>server+Math.max(0,performance.now()-mark,Date.now()-wall)/1000;
 const key=x=>x.symbol+'|'+x.candle_close+'|'+x.direction;
@@ -167,34 +168,37 @@ function showQuote(o,v,t,dir,inactiveInReady,terminal){
 function display(){
  if(!reply)return;
  let shown=0,live=0;const t=now();
+ const historical=snapshotHold||paused||(reply.next_decision_at>0&&t>=reply.next_decision_at);
  let fresh=0;
  for(const [symbol,o] of nodes){
-  const keep=keepInReady(o,t);
-  if(!keep&&o.missingSince!=null&&t-o.missingSince>=WATCH_GRACE){o.a.remove();nodes.delete(symbol);continue}
-  const x=o.data, v=presentation(o,t), dir=x.direction===1?'long':'short';
+  const keep=historical?o.readyCycle===displayedCycle:keepInReady(o,t);
+  if(!historical&&!keep&&o.missingSince!=null&&t-o.missingSince>=WATCH_GRACE){o.a.remove();nodes.delete(symbol);continue}
+  const x=o.data, dir=x.direction===1?'long':'short';
+  const invalid=x.status==='INVALIDATED'||retired.has(key(x));
+  const v=historical?{ready:false,refreshing:true,price:null,status:invalid?'INVALIDATED':'EXPIRED',reason:''}:presentation(o,t);
   const terminal=v.status==='INVALIDATED'||v.status==='EXPIRED';
   if(v.ready)o.readyCycle=displayedCycle;
-  if(terminal&&!keep){o.a.remove();nodes.delete(symbol);continue}
+  if(!historical&&v.status==='INVALIDATED'&&!keep){o.a.remove();nodes.delete(symbol);continue}
   if(!v.refreshing&&tape.get(x.symbol)?.time>t-6)live++;
   if(!v.refreshing)fresh++;
   const inactiveInReady=filter==='ready'&&keep&&!v.ready;
-  o.a.hidden=filter==='ready'?!(v.ready||keep):terminal||!(filter==='all'||filter===dir);
-  o.links.hidden=inactiveInReady||terminal;
+  o.a.hidden=filter==='ready'?!(v.ready||keep):v.status==='INVALIDATED'||!(filter==='all'||filter===dir);
+  o.links.hidden=historical||inactiveInReady||terminal;
   if(!o.a.hidden)shown++;
   o.badge.className=v.ready?'badge ready':'badge';
-  o.badge.textContent=v.ready?'READY':'WATCHING';
+  o.badge.textContent=historical?'LAST SCAN':v.ready?'READY':'WATCHING';
   showQuote(o,v,t,dir,inactiveInReady,terminal);
   o.levels.hidden=!v.ready;
   o.entry.textContent=v.ready?fmt(v.price):'';o.stop.textContent=v.ready?fmt(x.stop):'';o.target.textContent=v.ready?fmt(x.target):'';
   o.note.textContent=v.ready?'Ref. '+fmt(x.price)+' · Expires in '+Math.max(0,Math.ceil(x.expires-t))+'s':
    v.status==='INVALIDATED'?'Setup invalidated · '+(v.reason||'Stop or target already reached'):
-   v.reason||(v.refreshing?'Refreshing market data':'Waiting for a confirmed entry');
+   historical?'Waiting for fresh data · Previous scan':v.reason||(v.refreshing?'Refreshing market data':'Waiting for a confirmed entry');
   graph(o,x,v.ready);
  }
  el('light').className=fresh?'ok':'';
  const remaining=Math.max(0,Math.ceil(reply.next_decision_at-t));
  el('feed').textContent=(live?'· Streaming quotes':'· Server checks')+
-  (remaining?' · Next decision in '+countdown(remaining):' · Updating decisions');
+  (historical?' · Showing last scan':remaining?' · Next decision in '+countdown(remaining):' · Updating decisions');
  // Normal gaps between decisions are shown by the countdown, not as an empty-state banner.
  const emptyMessage=reply.error||(!shown&&nodes.size&&filter!=='all'?'No cards match this filter.':'');
  el('empty').hidden=shown>0||!emptyMessage;
@@ -203,6 +207,9 @@ function display(){
 function render(d){
  reply=d;
  const incoming=[...d.bullish,...d.bearish],t=now(),cycle=d.decision_cycle;
+ // A new decision can be published before its first checked rows arrive.
+ snapshotHold=nodes.size>0&&(!!d.error||incoming.every(x=>x.status==='EXPIRED'));
+ if(snapshotHold){shut();el('state').textContent=d.error||'Updating market scan…';display();return;}
  if(displayedCycle!==cycle){
   for(const [sym,o] of nodes)if(o.decisionCycle!==cycle){o.a.remove();nodes.delete(sym)}
   displayedCycle=cycle;
@@ -210,10 +217,10 @@ function render(d){
  for(const x of incoming)if(x.status==='INVALIDATED'||x.status==='EXPIRED'){
   if(x.status==='INVALIDATED')retired.add(key(x));
   const o=nodes.get(x.symbol);
-  if(o&&keepInReady(o,t))o.data=x;
+  if(o&&(keepInReady(o,t)||x.status==='EXPIRED'))o.data=x;
   else if(o){o.a.remove();nodes.delete(x.symbol)}
  }
- const rows=incoming.filter(x=>x.status!=='INVALIDATED'&&x.status!=='EXPIRED');
+ const rows=incoming.filter(x=>x.status!=='INVALIDATED'&&(x.status!=='EXPIRED'||nodes.has(x.symbol)));
  const symbols=new Set(rows.map(x=>x.symbol));
  for(const k of retired)if(Number(k.split('|')[1])+60<=t)retired.delete(k);
  // Reserve only vacant slots for briefly missing cards; never keep their levels.
@@ -244,7 +251,7 @@ function render(d){
  display();connect([...symbols]);
 }
 function clearView(message){
- reply=null;nodes.clear();el('grid').replaceChildren();el('empty').hidden=false;el('empty').textContent=message;
+ reply=null;snapshotHold=false;nodes.clear();el('grid').replaceChildren();el('empty').hidden=false;el('empty').textContent=message;
  el('state').textContent='Checks paused';el('light').className='';el('bar').style.width='0';el('feed').textContent='';shut()
 }
 async function poll(id,first=false){
@@ -279,7 +286,8 @@ function startOrPause(){
  const hidden=document.hidden,online=navigator.onLine;
  el('auto-refresh').textContent=hidden?'Paused in background':!online?'Waiting for connection':'Auto-refresh on';
  el('auto-refresh').className=paused?'auto-refresh paused':'auto-refresh';
- clearView(!active?'Loading the latest market data…':paused?hidden?'Updates pause while this tab is in the background.':'Checks paused until you are online.':'Checking prices and candles…');
+ if(reply&&nodes.size){snapshotHold=true;shut();display()}
+ else clearView(!active?'Loading the latest market data…':paused?hidden?'Updates pause while this tab is in the background.':'Checks paused until you are online.':'Checking prices and candles…');
  if(active&&!paused){el('state').textContent='Scanning…';poll(generation,true)}
 }
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
@@ -288,6 +296,6 @@ document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
 document.addEventListener('visibilitychange',startOrPause);
 for(const name of ['online','offline'])window.addEventListener(name,()=>{if(active)startOrPause()});
 window.addEventListener('pageshow',()=>{if(active&&paused)startOrPause()});
-window.addEventListener('pagehide',()=>{paused=true;el('auto-refresh').textContent='Paused in background';el('auto-refresh').className='auto-refresh paused';generation++;controller?.abort();clearTimeout(timer);clearView('Paused')});
+window.addEventListener('pagehide',()=>{paused=true;el('auto-refresh').textContent='Paused in background';el('auto-refresh').className='auto-refresh paused';generation++;controller?.abort();clearTimeout(timer);(reply&&nodes.size)?(snapshotHold=true,shut(),display()):clearView('Paused')});
 setInterval(display,250);
 active=true;startOrPause();
