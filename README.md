@@ -2,7 +2,7 @@
 
 Delta India perpetual-futures market scanner. Signal levels are simulated; no live orders are placed.
 
-Scanning starts automatically when the page loads. Candidate order is held steady for each one-minute candle, while live quotes continue to be checked for freshness, spread, and invalidation. The status shows when updates pause because the tab is in the background or the device is offline.
+Scanning starts automatically when the page loads. Scores, candidate selection, and ranking refresh every three minutes and stay fixed between reviews. Live quotes continue to be checked every four seconds for freshness, spread, and invalidation. The status shows the next decision review and when updates pause because the tab is in the background or the device is offline.
 
 ## Project layout
 
@@ -12,7 +12,7 @@ scanner/
   config.py             Shared API and signal guardrail settings
   market_data.py        Delta requests, timestamp/candle normalization, ATR
   signals.py            Scoring, quote validation, readiness, expiry, ranking
-  service.py            Candidate preparation and background scanner workers
+  service.py            Three-minute decision cycles and live quote-check workers
   __init__.py           Public reusable-function exports
 templates/index.html    Jinja page
 static/css/scanner.css  Theme and layout
@@ -26,7 +26,7 @@ Import stable helpers directly from `scanner`, for example `from scanner import 
 
 - **Market data** (`scanner.market_data`): `num`, `seconds`, `minute`, `tickers`, `normalize`, `frames`, `history_for`, and `atr` validate and prepare raw market data.
 - **Signals** (`scanner.signals`): `evaluate` scores a candidate; `validate` checks a live quote; `confirm_ready` gates Ready cards; `hold` and `expire` clear unsafe levels; `choose` ranks candidates.
-- **Service** (`scanner.service`): `assess` builds one candidate, and `Scanner` manages shared background scan state.
+- **Service** (`scanner.service`): `assess` builds one candidate, `refresh_context` rechecks a frozen plan against fresh candles and quotes, and `Scanner` manages shared background scan state.
 
 These functions are separated from Flask, so data and signal behavior can be imported and tested without making web requests or starting background workers.
 

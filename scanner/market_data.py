@@ -90,6 +90,19 @@ def frames(history, now):
                          close=trades[-1]['close'], volume=sum(x['volume'] for x in trades)))
     return closed[-45:], five, history.get(edge)
 
+def range_since(history, forming, decision_start, now):
+    """Return the full traded range from a decision candle through the forming bar."""
+    edge = minute(now)
+    if not forming or forming['time'] != edge:
+        raise ValueError('Current minute unavailable')
+    closed_times = range(decision_start, edge, 60)
+    if any(timestamp not in history for timestamp in closed_times):
+        raise ValueError('Missing closed candle since decision')
+    candles = [history[timestamp] for timestamp in closed_times]
+    candles.append(forming)
+    return dict(time=edge, low=min(row['low'] for row in candles),
+                high=max(row['high'] for row in candles))
+
 def history_for(symbol, cached=None):
     """Merge only closed cached bars. Always request the current and prior minutes."""
     start = time.time()

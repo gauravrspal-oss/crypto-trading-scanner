@@ -77,16 +77,18 @@ def confirm_ready(x, consecutive):
     return x, consecutive
 
 def expire(card, now):
-    """Remove actionable levels when the candle or quote has expired."""
-    if minute(now) != card['candle_close'] or now >= card['expires']:
+    """Remove actionable levels when their quote or decision window expires."""
+    if now >= card['expires'] or now >= card.get('decision_expires', float('inf')):
         return hold(dict(card, bid=None, ask=None), 'Refreshing market data', 'EXPIRED')
     return card
 
 def validate(plan, ticker, forming, checked, now):
     """Require an up-to-date quote and the full traded range since the reference close."""
-    x = dict(plan, checked=checked, expires=min(checked + FRESH_SECS, plan['candle_close'] + 60),
+    x = dict(plan, checked=checked,
+             expires=min(checked + FRESH_SECS, plan.get('decision_expires', float('inf'))),
              ask=None, bid=None, entry=None, quote_time=None)
-    if minute(checked) != x['candle_close'] or checked > now or now >= x['expires']:
+    if (minute(checked) != x['candle_close'] or minute(now) != x['candle_close']
+            or checked > now or now >= x['expires']):
         return hold(x, 'A new candle or quote is due', 'EXPIRED')
     try:
         if ticker['symbol'] != x['symbol']:

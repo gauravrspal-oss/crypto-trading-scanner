@@ -2,9 +2,9 @@
 import unittest
 from unittest.mock import patch
 import app
-from scanner import market_data, signals
-from scanner.config import READY_CONFIRMATIONS
-from scanner.service import Scanner, assess
+from scanner import market_data, service, signals
+from scanner.config import DECISION_SECS, READY_CONFIRMATIONS
+from scanner.service import Scanner, assess, refresh_context
 
 EDGE = 1800000000
 
@@ -55,6 +55,7 @@ class TimingTest(unittest.TestCase):
         self.assertIn('No live orders are placed.', html)
         self.assertIn('Ready only after two consecutive fresh quote checks pass', html)
         self.assertIn("metric(levels,'Simulated entry')", self.asset_text(app.app.test_client(), '/static/js/scanner.js'))
+        self.assertIn('Scores, candidate selection and ranking refresh every three minutes', html)
 
     def test_scanner_auto_starts_with_live_status(self):
         client = app.app.test_client()
@@ -95,42 +96,54 @@ class TimingTest(unittest.TestCase):
                 self.assertEqual(response.get_json(), {'running': True})
                 self.assertIn('no-store', response.headers['Cache-Control'])
 
-    def test_scanner_keeps_ranked_candidates_stable_for_the_candle(self):
+    def test_scanner_keeps_ranked_candidates_stable_for_the_decision_window(self):
         scanner = Scanner()
 
-        def card(symbol, score, candle_close=EDGE):
+        def card(symbol, score, candle_close=EDGE, decision_expires=EDGE+DECISION_SECS):
             return dict(
                 symbol=symbol,
                 direction=1,
                 score=score,
                 status='WAIT FOR ENTRY',
                 candle_close=candle_close,
-                expires=candle_close + 30,
+                expires=decision_expires,
+                decision_expires=decision_expires,
                 reasons=[],
                 entry=None,
                 stop=None,
                 target=None,
             )
 
-        scanner.snapshot = (EDGE + 1, [
-            card('A', 90), card('B', 80), card('C', 70), card('D', 60), card('E', 50),
-        ])
+        initial = [card('A', 90), card('B', 80), card('C', 70), card('D', 60)]
+        scanner.pool = {x['symbol']: (x, {}) for x in initial}
+        scanner.selected_symbols = ['A', 'B', 'C', 'D']
+        scanner.decision_cycle = EDGE
+        scanner.next_decision_at = EDGE + DECISION_SECS
+        scanner.snapshot = (EDGE + 1, initial + [card('E', 50)])
         first = scanner.result(EDGE + 2)
         self.assertEqual([x['symbol'] for x in first['bullish']], ['A', 'B', 'C', 'D'])
+        self.assertEqual(first['decision_seconds'], DECISION_SECS)
+        self.assertEqual(first['next_decision_at'], EDGE + DECISION_SECS)
 
         scanner.snapshot = (EDGE + 4, [
             card('NEW', 100), card('A', 91), card('B', 81), card('C', 71), card('E', 61),
         ])
-        same_candle = scanner.result(EDGE + 5)
-        self.assertEqual([x['symbol'] for x in same_candle['bullish']], ['A', 'B', 'C', 'D'])
+        same_window = scanner.result(EDGE + 5)
+        self.assertEqual([x['symbol'] for x in same_window['bullish']], ['A', 'B', 'C', 'D'])
 
-        next_candle = EDGE + 60
-        scanner.snapshot = (next_candle + 1, [card('NEXT', 99, next_candle)])
-        next_result = scanner.result(next_candle + 2)
+        next_window = EDGE + DECISION_SECS
+        next_plan = card('NEXT', 99, next_window, next_window + DECISION_SECS)
+        scanner.pool = {'NEXT': (next_plan, {})}
+        scanner.selected_symbols = ['NEXT']
+        scanner.decision_cycle = next_window
+        scanner.next_decision_at = next_window + DECISION_SECS
+        scanner.snapshot = (next_window + 1, [next_plan])
+        next_result = scanner.result(next_window + 2)
         self.assertEqual([x['symbol'] for x in next_result['bullish']], ['NEXT'])
 
-    def test_scanner_removes_cached_levels_when_market_check_is_missing(self):
+    def test_scanner_does_not_return_cached_cards_when_market_check_is_missing(self):
         scanner = Scanner()
+        scanner.selected_symbols = ['READYUSD']
         scanner.snapshot = (EDGE + 1, [{
             'symbol': 'READYUSD',
             'direction': 1,
@@ -148,11 +161,24 @@ class TimingTest(unittest.TestCase):
         self.assertEqual(first['status'], 'LONG READY')
 
         scanner.snapshot = None
-        missing = scanner.result(EDGE + 3)['bullish'][0]
-        self.assertEqual(missing['status'], 'EXPIRED')
-        self.assertIsNone(missing['entry'])
-        self.assertIsNone(missing['stop'])
-        self.assertIsNone(missing['target'])
+        missing = scanner.result(EDGE + 3)
+        self.assertEqual(missing['bullish'], [])
+
+    def test_frozen_plan_refresh_uses_the_cumulative_range_without_rescoring(self):
+        plan, _, rows = sample()
+        plan['score'] = 73
+        plan['decision_expires'] = EDGE + DECISION_SECS
+        rows[EDGE + 60] = dict(time=EDGE + 60, open=100, high=105, low=98,
+                               close=101, volume=10)
+        rows[EDGE + 120] = dict(time=EDGE + 120, open=101, high=103, low=97,
+                                close=102, volume=10)
+        with patch.object(service, 'history_for', return_value=(rows, EDGE + 121)), \
+                patch.object(service, 'evaluate', side_effect=AssertionError('plan was rescored')):
+            refreshed, _, traded_range, _ = refresh_context('TESTUSD', plan, {})
+        self.assertEqual(refreshed['score'], 73)
+        self.assertEqual(refreshed['decision_expires'], EDGE + DECISION_SECS)
+        self.assertEqual(traded_range['high'], 105)
+        self.assertEqual(traded_range['low'], 97)
 
     def test_ready_requires_two_consecutive_fresh_checks(self):
         plan, forming, _ = sample()
@@ -222,12 +248,24 @@ class TimingTest(unittest.TestCase):
         self.blocked(self.check(tick=ticker(stamp=EDGE+59),start=EDGE+59,end=EDGE+60))
         self.blocked(self.check(start=EDGE+1, end=EDGE+12))
         x = self.check(tick=ticker(stamp=EDGE+58),start=EDGE+58,end=EDGE+59)
-        self.assertEqual(x['expires'], EDGE+60)
-        self.blocked(signals.expire(x, EDGE+60))
+        self.assertEqual(x['expires'], EDGE+68)
+        self.assertTrue(signals.ready(signals.expire(x, EDGE+60)))
+        self.blocked(signals.expire(x, EDGE+68))
+
+    def test_expire_enforces_decision_deadline_even_with_a_fresh_quote(self):
+        x = self.check()
+        x['decision_expires'] = EDGE + 5
+        self.assertEqual(signals.expire(x, EDGE+4)['status'], 'LONG READY')
+        expired = signals.expire(x, EDGE+5)
+        self.assertEqual(expired['status'], 'EXPIRED')
+        self.assertIsNone(expired['entry'])
 
     def test_status_endpoint_scrubs_expired_levels(self):
         x = self.check()
         s = Scanner()
+        s.selected_symbols = ['TESTUSD']
+        s.decision_cycle = EDGE
+        s.next_decision_at = EDGE + DECISION_SECS
         s.snapshot = (EDGE+2,[x])
         with patch.object(s,'touch'), patch.object(app.time,'time',return_value=EDGE+11):
             response = app.create_app(s).test_client().get('/api/status')
@@ -245,6 +283,21 @@ class TimingTest(unittest.TestCase):
         self.assertEqual(five[-1]['volume'],160)
         self.assertLess(five[-1]['high'],101)
         self.assertGreater(five[-1]['low'],99)
+
+    def test_range_since_aggregates_all_candles_and_rejects_gaps(self):
+        def candle(timestamp, low, high):
+            return dict(time=timestamp, open=100, low=low, high=high,
+                        close=100, volume=1)
+
+        history = {
+            EDGE: candle(EDGE, 99, 101),
+            EDGE + 60: candle(EDGE + 60, 95, 105),
+        }
+        forming = candle(EDGE + 120, 97, 103)
+        result = market_data.range_since(history, forming, EDGE, EDGE + 121)
+        self.assertEqual((result['low'], result['high']), (95, 105))
+        with self.assertRaises(ValueError):
+            market_data.range_since({EDGE: history[EDGE]}, forming, EDGE, EDGE + 121)
 
     def test_missing_closed_minute_cannot_be_filled_by_partial_bar(self):
         _, _, rows = sample()

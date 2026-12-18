@@ -21,6 +21,7 @@ const WATCH_GRACE=10; // Display only; never extends a usable quote or setup.
 const STATUS_POLL_MS=4000;
 const fmt=n=>Number.isFinite(n)?Number(n.toPrecision(9)).toString():'—';
 const hms=t=>new Date(t*1000).toLocaleTimeString([],{hour12:false});
+const countdown=seconds=>Math.floor(seconds/60)+'m '+String(seconds%60).padStart(2,'0')+'s';
 let active=false, paused=false, filter='all', generation=0, reply=null, server=0, mark=0, wall=0, displayedCycle=null;
 let socket=null, subscriptions='', timer, controller, backoff=0, lastMessage=0, nextSocket=0;
 const now=()=>server+Math.max(0,performance.now()-mark,Date.now()-wall)/1000;
@@ -76,7 +77,7 @@ function guard(x,t){
  const result=(status,reason,price=null)=>({status,reason,price,ready:false});
  if(x.status==='INVALIDATED')retired.add(key(x));
  if(retired.has(key(x)))return result('INVALIDATED','Stop or target already reached');
- if(!active||paused||!reply||t>=x.expires||t>=x.candle_close+60||t<x.candle_close)
+ if(!active||paused||!reply||t>=x.expires||t>=x.decision_expires||t<x.candle_close)
   return result('EXPIRED','Waiting for a fresh check');
  const q=tape.get(x.symbol), same=q&&q.edge===x.candle_close;
  const use=same&&q.time>=x.quote_time&&q.time>t-6;
@@ -165,15 +166,17 @@ function display(){
   graph(o,x,v.ready);
  }
  el('light').className=fresh?'ok':'';
- el('feed').textContent=live?'· Streaming quotes':'· Server checks';
+ const remaining=Math.max(0,Math.ceil(reply.next_decision_at-t));
+ el('feed').textContent=(live?'· Streaming quotes':'· Server checks')+
+  (remaining?' · Next decision in '+countdown(remaining):' · Updating decisions');
  el('empty').hidden=shown>0;
  if(!shown)el('empty').textContent=reply.error||(reply.running?'Scanning markets; no confirmed setup yet.':!nodes.size?'No confirmed setup. Monitoring the market…':'No matching setups. Monitoring the market…');
 }
 function render(d){
  reply=d;const rows=[...d.bullish,...d.bearish],symbols=new Set(rows.map(x=>x.symbol)),t=now();
- const cycle=Math.floor(d.server_time/60)*60;
+ const cycle=d.decision_cycle;
  if(displayedCycle!==cycle){
-  for(const [sym,o] of nodes)if(o.data.candle_close!==cycle){o.a.remove();nodes.delete(sym)}
+  for(const [sym,o] of nodes)if(o.decisionCycle!==cycle){o.a.remove();nodes.delete(sym)}
   displayedCycle=cycle;
  }
  for(const k of retired)if(Number(k.split('|')[1])+60<=t)retired.delete(k);
@@ -187,13 +190,14 @@ function render(d){
  }
  for(const x of rows){
   let o=nodes.get(x.symbol);if(!o){o=create(x);nodes.set(x.symbol,o)}
-  o.data=x;o.missingSince=null;o.a.className=x.direction===1?'long':'short';o.side.textContent=x.direction===1?'LONG WATCH':'SHORT WATCH';
+  o.data=x;o.decisionCycle=cycle;o.missingSince=null;o.a.className=x.direction===1?'long':'short';o.side.textContent=x.direction===1?'LONG WATCH':'SHORT WATCH';
   o.pressure.textContent='Volume pressure '+(x.pressure>0?'+':'')+x.pressure;
   o.score.textContent=x.score+'/100';o.volume.textContent=x.spike+'×';o.atr.textContent=x.volatility+'%';
  }
  let i=0;
- for(const side of [1,-1])for(const o of nodes.values())if(o.data.direction===side){
-  const pos=el('grid').children[i++];if(o.a!==pos)el('grid').insertBefore(o.a,pos||null);
+ for(const x of rows){
+  const o=nodes.get(x.symbol),pos=el('grid').children[i++];
+  if(o&&o.a!==pos)el('grid').insertBefore(o.a,pos||null)
  }
  const progress=d.selected?d.processed/d.selected:0;
  el('bar').style.width=(progress*100)+'%';
@@ -212,7 +216,8 @@ async function poll(id,first=false){
   const r=await fetch(first?'/api/scan':'/api/status',{cache:'no-store',signal:request.signal});
   if(!r.ok)throw Error('Unavailable');
   const d=await r.json();if(id!==generation)return;
-  if(d.version!==6||!Number.isFinite(d.server_time))throw Error('Invalid response');
+  if(d.version!==6||!Number.isFinite(d.server_time)||!Number.isFinite(d.decision_cycle)
+      ||!Number.isFinite(d.next_decision_at))throw Error('Invalid response');
   const elapsed=performance.now()-begin;
   // Use a conservative upper bound for network delay, independent of device clock offsets.
   const previous=reply?Math.min(now(),d.server_time+elapsed/1000+.2):0;
