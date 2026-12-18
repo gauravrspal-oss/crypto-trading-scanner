@@ -18,9 +18,10 @@ themeToggle.addEventListener('click',()=>{
 });
 const nodes=new Map(), tape=new Map(), retired=new Set();
 const WATCH_GRACE=10; // Display only; never extends a usable quote or setup.
+const STATUS_POLL_MS=4000;
 const fmt=n=>Number.isFinite(n)?Number(n.toPrecision(9)).toString():'—';
 const hms=t=>new Date(t*1000).toLocaleTimeString([],{hour12:false});
-let active=false, paused=false, filter='all', generation=0, reply=null, server=0, mark=0, wall=0;
+let active=false, paused=false, filter='all', generation=0, reply=null, server=0, mark=0, wall=0, displayedCycle=null;
 let socket=null, subscriptions='', timer, controller, backoff=0, lastMessage=0, nextSocket=0;
 const now=()=>server+Math.max(0,performance.now()-mark,Date.now()-wall)/1000;
 const key=x=>x.symbol+'|'+x.candle_close+'|'+x.direction;
@@ -166,10 +167,15 @@ function display(){
  el('light').className=fresh?'ok':'';
  el('feed').textContent=live?'· Streaming quotes':'· Server checks';
  el('empty').hidden=shown>0;
- if(!shown)el('empty').textContent=reply.error||(!nodes.size?'Checking prices and candles…':'No matching setups. Monitoring the market…');
+ if(!shown)el('empty').textContent=reply.error||(reply.running?'Scanning markets; no confirmed setup yet.':!nodes.size?'No confirmed setup. Monitoring the market…':'No matching setups. Monitoring the market…');
 }
 function render(d){
  reply=d;const rows=[...d.bullish,...d.bearish],symbols=new Set(rows.map(x=>x.symbol)),t=now();
+ const cycle=Math.floor(d.server_time/60)*60;
+ if(displayedCycle!==cycle){
+  for(const [sym,o] of nodes)if(o.data.candle_close!==cycle){o.a.remove();nodes.delete(sym)}
+  displayedCycle=cycle;
+ }
  for(const k of retired)if(Number(k.split('|')[1])+60<=t)retired.delete(k);
  // Reserve only vacant slots for briefly missing cards; never keep their levels.
  const count={1:d.bullish.length,[-1]:d.bearish.length};
@@ -219,7 +225,7 @@ async function poll(id,first=false){
  finally{
   clearTimeout(abort);
   if(id===generation){
-   if(active&&!paused)timer=setTimeout(()=>poll(id),1600)
+   if(active&&!paused)timer=setTimeout(()=>poll(id),STATUS_POLL_MS)
   }
  }
 }

@@ -10,6 +10,7 @@ import requests
 
 from .config import (
     ACTIVE_SECS, AGAINST, CHASE, MAX_MARKETS, MAX_SPREAD, PULLBACK, REFRESH_SECS,
+    SHORTLIST,
 )
 from .market_data import frames, history_for, minute, num, tickers
 from .signals import choose, confirm_ready, evaluate, expire, hold, validate
@@ -35,6 +36,9 @@ class Scanner:
         self.progress = (0, 0, 0)
         self.error = None
         self.wake = threading.Event()
+        self.decision_cycle = None
+        self.decision_roster = {1: [], -1: []}
+        self.decision_cards = {}
 
     def touch(self):
         """Keep background workers active and start them if they are stopped."""
@@ -170,11 +174,45 @@ class Scanner:
 
     def result(self, now):
         """Return the current API payload with expired levels safely removed."""
+        cycle = minute(now)
         with self.lock:
             n, size, good = self.progress
             snap, error = self.snapshot, self.error
-        asof, rows = snap or (now, [])
-        bullish, bearish = choose([expire(x, now) for x in rows])
+            if cycle != self.decision_cycle:
+                self.decision_cycle = cycle
+                self.decision_roster = {1: [], -1: []}
+                self.decision_cards = {}
+
+            asof, rows = snap or (now, [])
+            current = {
+                (card['symbol'], card['direction']): expire(card, now)
+                for card in rows
+                if card['candle_close'] == cycle
+            }
+            top, bottom = choose(list(current.values()))
+            for direction, ranked in ((1, top), (-1, bottom)):
+                roster = self.decision_roster[direction]
+                for card in ranked:
+                    key = (card['symbol'], direction)
+                    if key not in roster and len(roster) < SHORTLIST:
+                        roster.append(key)
+                    if key in roster:
+                        self.decision_cards[key] = card
+
+            results = {1: [], -1: []}
+            for direction, roster in self.decision_roster.items():
+                for key in roster:
+                    card = current.get(key, self.decision_cards.get(key))
+                    if not card:
+                        continue
+                    if snap is None:
+                        card = hold(card, 'Market check unavailable', 'EXPIRED')
+                    else:
+                        card = expire(card, now)
+                    self.decision_cards[key] = card
+                    results[direction].append(card)
+
+        bullish, bearish = results[1], results[-1]
         return dict(version=6, server_time=now, asof=asof, selected=size, analyzed=good,
                     processed=n, failed=n-good, running=n<size or not size, error=error,
                     bullish=bullish, bearish=bearish,

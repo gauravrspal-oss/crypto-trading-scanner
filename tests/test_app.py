@@ -65,6 +65,7 @@ class TimingTest(unittest.TestCase):
         self.assertIn('active=true;startOrPause();', script)
         self.assertIn('Paused in background', script)
         self.assertIn("v.status==='CHECKING'", script)
+        self.assertIn('STATUS_POLL_MS=4000', script)
         self.assertNotIn('Start scan', html)
         self.assertNotIn('Refresh now', html)
 
@@ -93,6 +94,65 @@ class TimingTest(unittest.TestCase):
                 self.assertEqual(response.status_code, 200)
                 self.assertEqual(response.get_json(), {'running': True})
                 self.assertIn('no-store', response.headers['Cache-Control'])
+
+    def test_scanner_keeps_ranked_candidates_stable_for_the_candle(self):
+        scanner = Scanner()
+
+        def card(symbol, score, candle_close=EDGE):
+            return dict(
+                symbol=symbol,
+                direction=1,
+                score=score,
+                status='WAIT FOR ENTRY',
+                candle_close=candle_close,
+                expires=candle_close + 30,
+                reasons=[],
+                entry=None,
+                stop=None,
+                target=None,
+            )
+
+        scanner.snapshot = (EDGE + 1, [
+            card('A', 90), card('B', 80), card('C', 70), card('D', 60), card('E', 50),
+        ])
+        first = scanner.result(EDGE + 2)
+        self.assertEqual([x['symbol'] for x in first['bullish']], ['A', 'B', 'C', 'D'])
+
+        scanner.snapshot = (EDGE + 4, [
+            card('NEW', 100), card('A', 91), card('B', 81), card('C', 71), card('E', 61),
+        ])
+        same_candle = scanner.result(EDGE + 5)
+        self.assertEqual([x['symbol'] for x in same_candle['bullish']], ['A', 'B', 'C', 'D'])
+
+        next_candle = EDGE + 60
+        scanner.snapshot = (next_candle + 1, [card('NEXT', 99, next_candle)])
+        next_result = scanner.result(next_candle + 2)
+        self.assertEqual([x['symbol'] for x in next_result['bullish']], ['NEXT'])
+
+    def test_scanner_removes_cached_levels_when_market_check_is_missing(self):
+        scanner = Scanner()
+        scanner.snapshot = (EDGE + 1, [{
+            'symbol': 'READYUSD',
+            'direction': 1,
+            'score': 90,
+            'status': 'LONG READY',
+            'candle_close': EDGE,
+            'expires': EDGE + 20,
+            'reasons': [],
+            'entry': 100.01,
+            'stop': 99.0,
+            'target': 102.0,
+        }])
+
+        first = scanner.result(EDGE + 2)['bullish'][0]
+        self.assertEqual(first['status'], 'LONG READY')
+
+        scanner.snapshot = None
+        missing = scanner.result(EDGE + 3)['bullish'][0]
+        self.assertEqual(missing['status'], 'EXPIRED')
+        self.assertIsNone(missing['entry'])
+        self.assertIsNone(missing['stop'])
+        self.assertIsNone(missing['target'])
 
     def test_ready_requires_two_consecutive_fresh_checks(self):
         plan, forming, _ = sample()

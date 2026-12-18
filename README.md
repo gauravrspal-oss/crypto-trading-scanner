@@ -2,7 +2,7 @@
 
 Delta India perpetual-futures market scanner. Signal levels are simulated; no live orders are placed.
 
-Scanning starts automatically when the page loads and updates continuously. The status shows when updates pause because the tab is in the background or the device is offline.
+Scanning starts automatically when the page loads. Candidate order is held steady for each one-minute candle, while live quotes continue to be checked for freshness, spread, and invalidation. The status shows when updates pause because the tab is in the background or the device is offline.
 
 ## Project layout
 
