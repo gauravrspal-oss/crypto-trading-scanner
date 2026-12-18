@@ -166,7 +166,7 @@ function display(){
   o.links.hidden=inactiveInReady||terminal;
   if(!o.a.hidden)shown++;
   o.badge.className='badge '+(v.ready?'ready':['EXPIRED','INVALIDATED'].includes(v.status)?'stop':'');
-  o.badge.textContent=v.status;
+  o.badge.textContent=inactiveInReady&&v.status==='EXPIRED'?'NOT READY':v.status;
   o.quote.textContent=(dir==='long'?'Ask  ':'Bid  ')+fmt(inactiveInReady?null:v.price);
   o.age.textContent=v.refreshing?'Refreshing data':Math.max(0,Math.floor(t-x.candle_close))+'s since close';
   o.levels.hidden=!v.ready;
