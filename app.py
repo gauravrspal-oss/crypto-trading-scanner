@@ -453,7 +453,7 @@ a{font-size:13px;text-decoration:none;color:#a7d2ff;padding:4px 0}a:hover{text-d
 [hidden]{display:none!important}@media(max-width:720px){#grid{grid-template-columns:1fr;gap:12px}main{padding:0 15px 32px}header{height:60px}.hero{margin:22px 0 17px}article{padding:15px}.tag{font-size:10px}.brand{font-size:19px}nav button{padding:8px 12px}#go{width:100%}}
 </style></head>
 <body><main><header>
-<div class="brand"><svg class="logo" viewBox="0 0 34 34" fill="none" aria-hidden="true"><rect width="34" height="34" rx="10" fill="#66e4bc"/><path d="M6 22l7-9 5 6 9-11M20 8h7v7" stroke="#09251d" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/></svg>Scalp360 <span class="version">V6</span></div>
+<div class="brand"><svg class="logo" viewBox="0 0 34 34" fill="none" aria-hidden="true"><rect width="34" height="34" rx="10" fill="#66e4bc"/><path d="M6 22l7-9 5 6 9-11M20 8h7v7" stroke="#09251d" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/></svg>Scalp360 <span class="version">V6.1</span></div>
 <span class="tag">Paper trading</span></header>
 <div class="hero row"><div><h1>Market scanner</h1><p class="sub">Delta India · Top 100 perpetuals · 1m / 5m</p></div><button id="go">Start scan</button></div>
 <div id="info" role="status"><span id="light"></span><span id="state">Scan paused</span><span id="feed"></span></div>
@@ -464,13 +464,14 @@ a{font-size:13px;text-decoration:none;color:#a7d2ff;padding:4px 0}a:hover{text-d
 <footer>For paper trading only. Prices can change after any check. A score measures direction strength, not the chance of a profit. No orders are placed.
 <details><summary>How the timing checks work</summary>
 <p>The model uses completed candles with 60% price action and 40% candle-based volume pressure. Pressure uses candle volume and direction as a proxy. The chart shows the last 30 one-minute closes. ATR % uses 5-minute candles.</p>
-<p>Each setup expires at the next minute or after 10 seconds without fresh checks. The scanner checks the current bid, ask and traded range. A wide spread, a price reversal or a move too far from the reference close can block a setup. Live quotes can update between server checks.</p>
+<p>Trade-ready levels expire at the next minute or after 10 seconds without fresh checks. Watch cards can stay visible while fresh data is checked. The scanner checks the current bid, ask and traded range. A wide spread, a price reversal or a move too far from the reference close can block a setup. Live quotes can update between server checks.</p>
 <p>The paper entry uses the ask for longs and bid for shorts. The original stop and target use the reference close and a 0.20% estimated round-trip cost. Actual execution and costs vary.</p></details></footer>
 </main>
 <script>
 'use strict';
 const el=id=>document.getElementById(id);
 const nodes=new Map(), tape=new Map(), retired=new Set();
+const WATCH_GRACE=10; // Display only; never extends a usable quote or setup.
 const fmt=n=>Number.isFinite(n)?Number(n.toPrecision(9)).toString():'—';
 const hms=t=>new Date(t*1000).toLocaleTimeString([],{hour12:false});
 let active=false, paused=false, filter='all', generation=0, reply=null, server=0, mark=0, wall=0;
@@ -526,13 +527,13 @@ function connect(symbols){
 }
 function guard(x,t){
  const result=(status,reason,price=null)=>({status,reason,price,ready:false});
+ if(x.status==='INVALIDATED')retired.add(key(x));
+ if(retired.has(key(x)))return result('INVALIDATED','Stop or target already reached');
  if(!active||paused||!reply||t>=x.expires||t>=x.candle_close+60||t<x.candle_close)
   return result('EXPIRED','Waiting for a fresh check');
  const q=tape.get(x.symbol), same=q&&q.edge===x.candle_close;
  const use=same&&q.time>=x.quote_time&&q.time>t-6;
  const b=use?q.bid:x.bid,a=use?q.ask:x.ask,d=x.direction,p=d===1?a:b;
- if(x.status==='INVALIDATED')retired.add(key(x));
- if(retired.has(key(x)))return result('INVALIDATED','Stop or target already reached',p);
  if(!isReady(x))return result(x.status,x.reasons.join(' · '),p);
  if(!(b>0&&a>=b&&x.stop>0&&x.target>0&&x.atr>0))return result('EXPIRED','Quote unavailable');
  const hi=Math.max(x.high,a,same?q.high:-Infinity),lo=Math.min(x.low,b,same?q.low:Infinity);
@@ -546,6 +547,20 @@ function guard(x,t){
  if(drift>limits.chase||Math.abs(p-x.mean)>2.5*x.atr)return result('WAIT FOR ENTRY','Move extended',p);
  if((d===1?hi-b:a-lo)>limits.pullback*x.atr)return result('WAIT FOR ENTRY','Intraminute reversal',p);
  return {ready:true,status:x.status,reason:'',price:p};
+}
+function presentation(o,t){
+ const x=o.data, missing=o.missingSince!=null;
+ const v=missing?{status:'EXPIRED',reason:'',price:null,ready:false}:guard(x,t);
+ const refreshing=missing||v.status==='EXPIRED'||!(v.price>0);
+ const watch=s=>s==='WAIT FOR ENTRY'||s==='NO TRADE';
+ if(v.ready||isReady(x))o.watch=null;
+ else if(!missing&&watch(v.status))o.watch={direction:x.direction,status:v.status,reason:v.reason};
+ const kept=refreshing&&!isReady(x)&&o.watch?.direction===x.direction?o.watch:null;
+ const terminal=retired.has(key(x))||x.status==='INVALIDATED'||v.status==='INVALIDATED';
+ return {...v,refreshing,
+  status:terminal?'INVALIDATED':kept?kept.status:refreshing&&watch(x.status)?x.status:v.status,
+  reason:terminal?'Stop or target already reached':kept?kept.reason:refreshing&&watch(x.status)?x.reasons.join(' · '):v.reason,
+  price:refreshing?null:v.price,ready:!refreshing&&v.ready};
 }
 function metric(box,label){
  const n=make('div','metric',label),v=make('b','');n.append(v);box.append(n);return v
@@ -585,16 +600,17 @@ function display(){
  if(!reply)return;
  let shown=0,live=0;const t=now();
  let fresh=0;
- for(const o of nodes.values()){
-  const x=o.data, v=guard(x,t), dir=x.direction===1?'long':'short';
-  if(tape.get(x.symbol)?.time>t-6)live++;
-  if(v.status!=='EXPIRED')fresh++;
+ for(const [symbol,o] of nodes){
+  if(o.missingSince!=null&&t-o.missingSince>=WATCH_GRACE){o.a.remove();nodes.delete(symbol);continue}
+  const x=o.data, v=presentation(o,t), dir=x.direction===1?'long':'short';
+  if(!v.refreshing&&tape.get(x.symbol)?.time>t-6)live++;
+  if(!v.refreshing)fresh++;
   o.a.hidden=!(filter==='all'||filter===dir||filter==='ready'&&v.ready);
   if(!o.a.hidden)shown++;
   o.badge.className='badge '+(v.ready?'ready':['EXPIRED','INVALIDATED'].includes(v.status)?'stop':'');
   o.badge.textContent=v.status;
   o.quote.textContent=(dir==='long'?'Ask  ':'Bid  ')+fmt(v.price);
-  o.age.textContent=v.status==='EXPIRED'?'Refresh due':Math.max(0,Math.floor(t-x.candle_close))+'s since close';
+  o.age.textContent=v.refreshing?'Refreshing data':Math.max(0,Math.floor(t-x.candle_close))+'s since close';
   o.levels.hidden=!v.ready;
   o.entry.textContent=v.ready?fmt(v.price):'';o.stop.textContent=v.ready?fmt(x.stop):'';o.target.textContent=v.ready?fmt(x.target):'';
   o.note.textContent=v.ready?'Ref. '+fmt(x.price)+' · Expires in '+Math.max(0,Math.ceil(x.expires-t))+'s':v.reason;
@@ -606,21 +622,30 @@ function display(){
  if(!shown)el('empty').textContent=reply.error||(!nodes.size?'Checking prices and candles…':'No matching setups. Monitoring the market…');
 }
 function render(d){
- reply=d;const rows=[...d.bullish,...d.bearish],symbols=rows.map(x=>x.symbol);
- for(const [sym,o] of nodes)if(!symbols.includes(sym)){o.a.remove();nodes.delete(sym)}
- for(const k of retired)if(Number(k.split('|')[1])+60<=now())retired.delete(k);
- let i=0;
+ reply=d;const rows=[...d.bullish,...d.bearish],symbols=new Set(rows.map(x=>x.symbol)),t=now();
+ for(const k of retired)if(Number(k.split('|')[1])+60<=t)retired.delete(k);
+ // Reserve only vacant slots for briefly missing cards; never keep their levels.
+ const count={1:d.bullish.length,[-1]:d.bearish.length};
+ for(const [sym,o] of nodes)if(!symbols.has(sym)){
+  o.missingSince??=t;
+  const side=o.data.direction;
+  if(count[side]>=4||t-o.missingSince>=WATCH_GRACE){o.a.remove();nodes.delete(sym)}
+  else count[side]++;
+ }
  for(const x of rows){
   let o=nodes.get(x.symbol);if(!o){o=create(x);nodes.set(x.symbol,o)}
-  o.data=x;o.a.className=x.direction===1?'long':'short';o.side.textContent=x.direction===1?'LONG WATCH':'SHORT WATCH';
+  o.data=x;o.missingSince=null;o.a.className=x.direction===1?'long':'short';o.side.textContent=x.direction===1?'LONG WATCH':'SHORT WATCH';
   o.pressure.textContent='Volume pressure '+(x.pressure>0?'+':'')+x.pressure;
   o.score.textContent=x.score+'/100';o.volume.textContent=x.spike+'×';o.atr.textContent=x.volatility+'%';
+ }
+ let i=0;
+ for(const side of [1,-1])for(const o of nodes.values())if(o.data.direction===side){
   const pos=el('grid').children[i++];if(o.a!==pos)el('grid').insertBefore(o.a,pos||null);
  }
  const progress=d.selected?d.processed/d.selected:0;
  el('bar').style.width=(progress*100)+'%';
  el('state').textContent=d.error||(d.selected?(d.running?'Scanning '+d.processed+'/'+d.selected:d.analyzed+'/'+d.selected+' analyzed')+(rows.length?' · Checked '+hms(d.asof):''):'Connecting to Delta…');
- display();connect(symbols);
+ display();connect([...symbols]);
 }
 function clearView(message){
  reply=null;nodes.clear();el('grid').replaceChildren();el('empty').hidden=false;el('empty').textContent=message;
@@ -640,7 +665,10 @@ async function poll(id,first=false){
   const previous=reply?Math.min(now(),d.server_time+elapsed/1000+.2):0;
   mark=performance.now();wall=Date.now();server=Math.max(previous,d.server_time+elapsed/1000);
   render(d)
- }catch(e){if(id===generation)clearView('Connection interrupted. Retrying…')}
+ }catch(e){if(id===generation){
+  if(reply)render({...reply,bullish:[],bearish:[],error:'Connection interrupted. Retrying…'});
+  else clearView('Connection interrupted. Retrying…');
+ }}
  finally{clearTimeout(abort);if(active&&!paused&&id===generation)timer=setTimeout(()=>poll(id),1600)}
 }
 function startOrPause(){
