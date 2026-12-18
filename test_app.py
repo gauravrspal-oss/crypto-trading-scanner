@@ -42,6 +42,7 @@ class TimingTest(unittest.TestCase):
         self.assertIn('>Crypto trading</span>', html)
         self.assertIn('simulated trading only', html)
         self.assertIn('No live orders are placed.', html)
+        self.assertIn('Ready only after two consecutive fresh quote checks pass', html)
         self.assertIn("metric(levels,'Simulated entry')", html)
 
     def test_scanner_auto_starts_with_live_status(self):
@@ -50,8 +51,26 @@ class TimingTest(unittest.TestCase):
         self.assertIn('>Auto-refresh on</span>', html)
         self.assertIn('active=true;startOrPause();', html)
         self.assertIn('Paused in background', html)
+        self.assertIn("v.status==='CHECKING'", html)
         self.assertNotIn('Start scan', html)
         self.assertNotIn('Refresh now', html)
+
+    def test_ready_requires_two_consecutive_fresh_checks(self):
+        plan, forming, _ = sample()
+        ready = app.validate(plan, ticker(), forming, EDGE+1, EDGE+2)
+        self.assertTrue(app.ready(ready))
+        checking, count = app.confirm_ready(ready, 0)
+        self.assertEqual(checking['status'], 'CHECKING')
+        self.assertIn('Confirming with a second fresh market check', checking['reasons'])
+        self.assertIsNone(checking['entry'])
+        self.assertIsNone(checking['stop'])
+        self.assertIsNone(checking['target'])
+        confirmed, count = app.confirm_ready(ready, count)
+        self.assertTrue(app.ready(confirmed))
+        self.assertEqual(count, app.READY_CONFIRMATIONS)
+        waiting, count = app.confirm_ready(app.hold(ready, 'Quote became stale'), count)
+        self.assertFalse(app.ready(waiting))
+        self.assertEqual(count, 0)
 
     def check(self, d=1, tick=None, change=None, start=EDGE+1, end=EDGE+2):
         plan, forming, _ = sample(d)

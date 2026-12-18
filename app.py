@@ -17,6 +17,7 @@ BASE = 'https://api.india.delta.exchange/v2'
 MAX_SPREAD = 0.001
 FRESH_SECS = 10
 REFRESH_SECS = 4
+READY_CONFIRMATIONS = 2
 ACTIVE_SECS = 20
 MAX_MARKETS = 100
 SHORTLIST = 4
@@ -190,6 +191,15 @@ def ready(x):
     return x.get('status') in ('LONG READY', 'SHORT READY')
 
 
+def confirm_ready(x, consecutive):
+    if not ready(x):
+        return x, 0
+    consecutive = min(READY_CONFIRMATIONS, consecutive + 1)
+    if consecutive < READY_CONFIRMATIONS:
+        return hold(x, 'Confirming with a second fresh market check', 'CHECKING'), consecutive
+    return x, consecutive
+
+
 def expire(card, now):
     if minute(now) != card['candle_close'] or now >= card['expires']:
         return hold(dict(card, bid=None, ask=None), 'Refreshing market data', 'EXPIRED')
@@ -341,6 +351,7 @@ class Scanner:
     def refresh(self):
         # This independent loop never waits for the other 92 markets.
         burned = set()
+        ready_checks = {}
         with futures.ThreadPoolExecutor(max_workers=9) as executor:
             while self.active():
                 started = time.monotonic()
@@ -349,6 +360,7 @@ class Scanner:
                     top, bottom = choose(rows)
                     subset = {r['symbol']: self.pool[r['symbol']][1] for r in top+bottom}
                 if not subset:
+                    ready_checks = {}
                     self.wake.wait(.5)
                     self.wake.clear()
                     continue
@@ -357,6 +369,7 @@ class Scanner:
                     jobs = {s: executor.submit(assess, s, data) for s, data in subset.items()}
                     quotes = qjob.result()
                     checked_rows = []
+                    next_ready_checks = {}
                     for symbol, job in jobs.items():
                         try:
                             plan, bars, forming, start = job.result()
@@ -368,6 +381,9 @@ class Scanner:
                                 burned.add(key)
                             if key in burned:
                                 x = hold(x, 'Stop or target already reached', 'INVALIDATED')
+                            x, confirmations = confirm_ready(x, ready_checks.get(key, 0))
+                            if confirmations:
+                                next_ready_checks[key] = confirmations
                             checked_rows.append(x)
                             # Demote failed setups so another candidate gets a check.
                             with self.lock:
@@ -378,10 +394,12 @@ class Scanner:
                             continue
                     finished = time.time()
                     burned = {k for k in burned if k[1] >= minute(finished)}
+                    ready_checks = next_ready_checks
                     with self.lock:
                         self.snapshot = (finished, [expire(r, finished) for r in checked_rows])
                 except Exception as exc:
                     logging.warning('Recheck unavailable (%s)', type(exc).__name__)
+                    ready_checks = {}
                     with self.lock:
                         self.snapshot = None
                 self.wake.wait(max(.4, REFRESH_SECS - (time.monotonic() - started)))
@@ -475,7 +493,7 @@ a{font-size:13px;text-decoration:none;color:var(--link);padding:4px 0}a:hover{te
 <footer>Crypto market scanner for simulated trading only. Prices can change between checks. A score measures direction strength, not the chance of a profit. No live orders are placed.
 <details><summary>How the crypto scanner works</summary>
 <p>The model uses completed candles with 60% price action and 40% candle-based volume pressure. Pressure uses candle volume and direction as a proxy. The chart shows the last 30 one-minute closes. ATR % uses 5-minute candles.</p>
-<p>Trade-ready levels expire at the next minute or after 10 seconds without fresh checks. Watch cards can stay visible while fresh data is checked. The scanner checks the current bid, ask and traded range. A wide spread, a price reversal or a move too far from the reference close can block a setup. Live quotes can update between server checks.</p>
+<p>Trade-ready levels expire at the next minute or after 10 seconds without fresh checks. A setup is labeled Ready only after two consecutive fresh quote checks pass. During confirmation, it appears as Checking without entry levels. Watch cards can stay visible while fresh data is checked. The scanner checks the current bid, ask and traded range. A wide spread, a price reversal or a move too far from the reference close can block a setup. Live quotes can update between server checks.</p>
 <p>The simulated entry uses the ask for longs and bid for shorts. The original stop and target use the reference close and a 0.20% estimated round-trip cost. Actual execution and costs vary.</p></details></footer>
 </main>
 <script>
@@ -632,7 +650,8 @@ function display(){
   const x=o.data, v=presentation(o,t), dir=x.direction===1?'long':'short';
   if(!v.refreshing&&tape.get(x.symbol)?.time>t-6)live++;
   if(!v.refreshing)fresh++;
-  o.a.hidden=!(filter==='all'||filter===dir||filter==='ready'&&v.ready);
+  const readyCandidate=v.ready||v.status==='CHECKING';
+  o.a.hidden=!(filter==='all'||filter===dir||filter==='ready'&&readyCandidate);
   if(!o.a.hidden)shown++;
   o.badge.className='badge '+(v.ready?'ready':['EXPIRED','INVALIDATED'].includes(v.status)?'stop':'');
   o.badge.textContent=v.status;
