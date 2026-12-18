@@ -35,3 +35,22 @@ These functions are separated from Flask, so data and signal behavior can be imp
 Install dependencies with `pip install -r requirements.txt`, then run `python app.py`. For production, use `gunicorn app:app`.
 
 Run the offline test suite with `python -m unittest discover -v`.
+### 5- and 10-minute paper test
+
+This opt-in tool uses public data only. It never submits orders or changes scan rules.
+Run from the project root:
+
+```bash
+python paper_test.py capture scalp-sample.jsonl --minutes 30
+python paper_test.py report scalp-sample.jsonl --slippage-bps 2
+```
+
+Capture adds another ten minutes so the last recorded entries can be followed. The
+report compares baseline server READY candidates with the subset aligned to the
+closed 15-minute trend, on the same sample. It waits for 8 seconds across
+observed READY snapshots with a newer quote, then requires a fresh executable
+bid or ask in the existing price band. It reports costs, assumed per-side
+slippage, target/stop/time exits, and unresolved cases separately. No completed
+trades means no win-rate estimate. Quote samples can miss intra-sample moves;
+this is not an exact replay of browser WebSocket checks or a proven fill model.
+Keep recordings out of Git.
