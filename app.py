@@ -424,37 +424,47 @@ HTML = r"""<!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#0b1016"><title>Scalp360 | V6 market scanner</title>
+<script>
+(function(){
+ let theme;
+ try{theme=localStorage.getItem('scalp360-theme')}catch(e){}
+ if(theme!=='light'&&theme!=='dark')theme=window.matchMedia('(prefers-color-scheme: light)').matches?'light':'dark';
+ document.documentElement.dataset.theme=theme;
+})();
+</script>
 <style>
-:root{color-scheme:dark;--bg:#0b1016;--panel:#121b25;--line:#293543;--text:#eef4fa;--muted:#9aafc2;--mint:#66e4bc;--rose:#ff958f;--gold:#f7c779}
+:root{color-scheme:dark;--bg:#0b1016;--panel:#121b25;--line:#293543;--text:#eef4fa;--muted:#9aafc2;--mint:#66e4bc;--rose:#ff958f;--gold:#f7c779;--subtle:#24313e;--subtle-text:#bed0df;--track:#25313e;--nav-active:#263746;--nav-active-text:#fff;--nav-active-line:#3e5367;--empty:#344455;--levels:#0c141c;--info:#c2d4e4;--note:#c7d4df;--link:#a7d2ff}
+:root[data-theme="light"]{color-scheme:light;--bg:#f4f7fb;--panel:#fff;--line:#d8e1ea;--text:#172333;--muted:#617286;--mint:#087c63;--rose:#c94d47;--gold:#a26300;--subtle:#e8eef5;--subtle-text:#405269;--track:#dde6ef;--nav-active:#dfe9f3;--nav-active-text:#172333;--nav-active-line:#bcccdc;--empty:#b7c5d3;--levels:#edf3f8;--info:#405269;--note:#405269;--link:#1769aa}
 *{box-sizing:border-box}body{background:var(--bg);color:var(--text);font:15px/1.45 system-ui,sans-serif;margin:0;font-variant-numeric:tabular-nums}
 main{max-width:1080px;margin:auto;padding:0 22px 40px}header,.row,nav,.brand,.links{display:flex;align-items:center;justify-content:space-between;gap:10px}
-header{border-bottom:1px solid var(--line);height:72px}.brand{font-size:21px;font-weight:750;letter-spacing:-.8px}.logo{width:33px;height:33px}.version{font-size:11px;background:#243542;border-radius:6px;padding:3px 6px;letter-spacing:.5px}
+header{border-bottom:1px solid var(--line);height:72px}.header-actions{display:flex;align-items:center;gap:10px}.brand{font-size:21px;font-weight:750;letter-spacing:-.8px}.logo{width:33px;height:33px}.version{font-size:11px;background:var(--subtle);border-radius:6px;padding:3px 6px;letter-spacing:.5px}
 small,.muted,footer{color:var(--muted);font-size:13px}.tag{font-size:11px;text-transform:uppercase;font-weight:700;letter-spacing:1.2px;color:var(--mint)}
 h1,h2,p{margin:0}h1{font-size:clamp(24px,4vw,36px);letter-spacing:-1.2px;line-height:1.2;margin-bottom:6px}
 .hero{margin:30px 0 21px;flex-wrap:wrap;gap:16px}button,a{touch-action:manipulation}button{color:var(--muted);font:inherit;cursor:pointer;background:none;border:1px solid var(--line);padding:9px 15px;border-radius:10px;white-space:nowrap}
+button.theme-toggle{width:42px;height:42px;padding:0;display:grid;place-items:center;font-size:18px;line-height:1}
 button:focus-visible,a:focus-visible{outline:3px solid #7fbfff;outline-offset:3px}#go{color:#09251d;background:var(--mint);border-color:var(--mint);font-weight:700;min-width:132px;padding:12px 20px}
 #go.on{background:#192731;color:#c2d6e6;border-color:#344652}.sub{font-size:13px;color:var(--muted)}
-#info{display:flex;align-items:center;gap:8px;color:#c2d4e4;font-size:13px;flex-wrap:wrap}
+#info{display:flex;align-items:center;gap:8px;color:var(--info);font-size:13px;flex-wrap:wrap}
 #light{width:8px;height:8px;background:var(--gold);border-radius:10px}#light.ok{background:var(--mint)}
-.track{height:3px;background:#25313e;border-radius:6px;margin:12px 0 18px;overflow:hidden}#bar{background:var(--mint);width:0;height:100%;transition:width .25s}
-nav{justify-content:flex-start;gap:7px;flex-wrap:wrap;margin:0 0 8px}nav button{font-size:13px;padding:8px 14px;border-radius:25px}nav button[aria-pressed=true]{background:#263746;color:white;border-color:#3e5367}
-#empty{padding:44px 16px;text-align:center;color:var(--muted);border:1px dashed #344455;border-radius:15px;margin-top:20px}
+.track{height:3px;background:var(--track);border-radius:6px;margin:12px 0 18px;overflow:hidden}#bar{background:var(--mint);width:0;height:100%;transition:width .25s}
+nav{justify-content:flex-start;gap:7px;flex-wrap:wrap;margin:0 0 8px}nav button{font-size:13px;padding:8px 14px;border-radius:25px}nav button[aria-pressed=true]{background:var(--nav-active);color:var(--nav-active-text);border-color:var(--nav-active-line)}
+#empty{padding:44px 16px;text-align:center;color:var(--muted);border:1px dashed var(--empty);border-radius:15px;margin-top:20px}
 #grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:18px}
 article{border:1px solid var(--line);background:var(--panel);border-radius:16px;padding:18px;min-width:0;--accent:var(--mint)}
 article.short{--accent:var(--rose)}.side{font-size:11px;font-weight:700;letter-spacing:1px;color:var(--accent)}
 h2{font-size:20px;letter-spacing:-.5px;overflow-wrap:anywhere}.badge{font-size:11px;font-weight:750;letter-spacing:.3px;border-radius:7px;padding:6px 9px;background:#24313e;color:#bed0df;white-space:nowrap}
 .badge.ready{color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent)}
-.badge.stop{color:var(--gold);background:#302a22}.quote{font-size:21px;font-weight:600;letter-spacing:-.5px}
+.badge.stop{color:var(--gold);background:color-mix(in srgb,var(--gold) 12%,transparent)}.quote{font-size:21px;font-weight:600;letter-spacing:-.5px}
 .prices{align-items:baseline;margin-top:9px}.age{font-size:12px;color:var(--muted)}.chart{display:block;width:100%;height:99px;margin:3px 0 6px;overflow:visible}
 .metrics,.levels{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}.metric{color:var(--muted);font-size:12px}.metric b{font-size:14px;display:block;color:var(--text);margin-top:2px;font-weight:600;overflow-wrap:anywhere}
-.levels{background:#0c141c;border-radius:10px;padding:10px;margin-top:12px}.levels .metric:nth-child(2) b{color:var(--rose)}.levels .metric:nth-child(3) b{color:var(--mint)}
-article>.age{margin-top:7px}.note{font-size:13px;color:#c7d4df;margin-top:12px}.links{border-top:1px solid var(--line);margin-top:14px;padding-top:12px;flex-wrap:wrap}
-a{font-size:13px;text-decoration:none;color:#a7d2ff;padding:4px 0}a:hover{text-decoration:underline}.links a:first-child{font-weight:650}footer{border-top:1px solid var(--line);margin-top:26px;padding-top:17px;line-height:1.6}summary{cursor:pointer;color:#c8d9ec;margin:8px 0}
+.levels{background:var(--levels);border-radius:10px;padding:10px;margin-top:12px}.levels .metric:nth-child(2) b{color:var(--rose)}.levels .metric:nth-child(3) b{color:var(--mint)}
+article>.age{margin-top:7px}.note{font-size:13px;color:var(--note);margin-top:12px}.links{border-top:1px solid var(--line);margin-top:14px;padding-top:12px;flex-wrap:wrap}
+a{font-size:13px;text-decoration:none;color:var(--link);padding:4px 0}a:hover{text-decoration:underline}.links a:first-child{font-weight:650}footer{border-top:1px solid var(--line);margin-top:26px;padding-top:17px;line-height:1.6}summary{cursor:pointer;color:var(--text);margin:8px 0}
 [hidden]{display:none!important}@media(max-width:720px){#grid{grid-template-columns:1fr;gap:12px}main{padding:0 15px 32px}header{height:60px}.hero{margin:22px 0 17px}article{padding:15px}.tag{font-size:10px}.brand{font-size:19px}nav button{padding:8px 12px}#go{width:100%}}
 </style></head>
 <body><main><header>
 <div class="brand"><svg class="logo" viewBox="0 0 34 34" fill="none" aria-hidden="true"><rect width="34" height="34" rx="10" fill="#66e4bc"/><path d="M6 22l7-9 5 6 9-11M20 8h7v7" stroke="#09251d" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/></svg>Scalp360 <span class="version">V6.1</span></div>
-<span class="tag">Paper trading</span></header>
+<div class="header-actions"><button id="theme-toggle" class="theme-toggle" type="button" aria-label="Switch to light theme" title="Switch theme"></button><span class="tag">Paper trading</span></div></header>
 <div class="hero row"><div><h1>Market scanner</h1><p class="sub">Delta India · Top 100 perpetuals · 1m / 5m</p></div><button id="go">Start scan</button></div>
 <div id="info" role="status"><span id="light"></span><span id="state">Scan paused</span><span id="feed"></span></div>
 <div class="track"><div id="bar"></div></div>
@@ -470,6 +480,22 @@ a{font-size:13px;text-decoration:none;color:#a7d2ff;padding:4px 0}a:hover{text-d
 <script>
 'use strict';
 const el=id=>document.getElementById(id);
+const themeToggle=el('theme-toggle');
+const themeMeta=document.querySelector('meta[name="theme-color"]');
+function applyTheme(theme){
+ document.documentElement.dataset.theme=theme;
+ const light=theme==='light';
+ themeToggle.textContent=light?'☾':'☀';
+ themeToggle.setAttribute('aria-label',light?'Switch to dark theme':'Switch to light theme');
+ themeToggle.setAttribute('title',light?'Switch to dark theme':'Switch to light theme');
+ themeMeta.setAttribute('content',light?'#f4f7fb':'#0b1016');
+}
+applyTheme(document.documentElement.dataset.theme==='light'?'light':'dark');
+themeToggle.addEventListener('click',()=>{
+ const theme=document.documentElement.dataset.theme==='light'?'dark':'light';
+ applyTheme(theme);
+ try{localStorage.setItem('scalp360-theme',theme)}catch(e){}
+});
 const nodes=new Map(), tape=new Map(), retired=new Set();
 const WATCH_GRACE=10; // Display only; never extends a usable quote or setup.
 const fmt=n=>Number.isFinite(n)?Number(n.toPrecision(9)).toString():'—';

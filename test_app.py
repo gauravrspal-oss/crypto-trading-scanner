@@ -27,6 +27,15 @@ def ticker(price=100, stamp=EDGE+1, spread=.02):
 
 
 class TimingTest(unittest.TestCase):
+    def test_theme_toggle_is_rendered_and_persisted(self):
+        response = app.app.test_client().get('/')
+        html = response.get_data(as_text=True)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('id="theme-toggle"', html)
+        self.assertIn(':root[data-theme="light"]', html)
+        self.assertIn("localStorage.setItem('scalp360-theme',theme)", html)
+        self.assertIn("window.matchMedia('(prefers-color-scheme: light)')", html)
+
     def check(self, d=1, tick=None, change=None, start=EDGE+1, end=EDGE+2):
         plan, forming, _ = sample(d)
         forming.update(change or {})
