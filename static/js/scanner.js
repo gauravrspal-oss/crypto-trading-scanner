@@ -165,14 +165,15 @@ function display(){
   o.a.hidden=filter==='ready'?!(v.ready||keep):terminal||!(filter==='all'||filter===dir);
   o.links.hidden=inactiveInReady||terminal;
   if(!o.a.hidden)shown++;
-  o.badge.className='badge '+(v.ready?'ready':['EXPIRED','INVALIDATED'].includes(v.status)?'stop':'');
-  o.badge.textContent=inactiveInReady&&v.status==='EXPIRED'?'NOT READY':v.status;
+  o.badge.className=v.ready?'badge ready':'badge';
+  o.badge.textContent=v.ready?'READY':'WATCHING';
   o.quote.textContent=(dir==='long'?'Ask  ':'Bid  ')+fmt(inactiveInReady?null:v.price);
   o.age.textContent=v.refreshing?'Refreshing data':Math.max(0,Math.floor(t-x.candle_close))+'s since close';
   o.levels.hidden=!v.ready;
   o.entry.textContent=v.ready?fmt(v.price):'';o.stop.textContent=v.ready?fmt(x.stop):'';o.target.textContent=v.ready?fmt(x.target):'';
   o.note.textContent=v.ready?'Ref. '+fmt(x.price)+' · Expires in '+Math.max(0,Math.ceil(x.expires-t))+'s':
-   inactiveInReady?'Not ready for entry'+(v.reason?' · '+v.reason:''):v.reason;
+   v.status==='INVALIDATED'?'Setup invalidated · '+(v.reason||'Stop or target already reached'):
+   v.reason||(v.refreshing?'Refreshing market data':'Waiting for a confirmed entry');
   graph(o,x,v.ready);
  }
  el('light').className=fresh?'ok':'';
