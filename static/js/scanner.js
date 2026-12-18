@@ -151,6 +151,7 @@ function display(){
  for(const [symbol,o] of nodes){
   if(o.missingSince!=null&&t-o.missingSince>=WATCH_GRACE){o.a.remove();nodes.delete(symbol);continue}
   const x=o.data, v=presentation(o,t), dir=x.direction===1?'long':'short';
+  if(v.status==='INVALIDATED'){retired.add(key(x));o.a.remove();nodes.delete(symbol);continue}
   if(!v.refreshing&&tape.get(x.symbol)?.time>t-6)live++;
   if(!v.refreshing)fresh++;
   const readyCandidate=v.ready||v.status==='CHECKING';
@@ -173,7 +174,14 @@ function display(){
  if(!shown)el('empty').textContent=reply.error||(reply.running?'Scanning markets; no confirmed setup yet.':!nodes.size?'No confirmed setup. Monitoring the market…':'No matching setups. Monitoring the market…');
 }
 function render(d){
- reply=d;const rows=[...d.bullish,...d.bearish],symbols=new Set(rows.map(x=>x.symbol)),t=now();
+ reply=d;
+ const incoming=[...d.bullish,...d.bearish];
+ for(const x of incoming)if(x.status==='INVALIDATED'){
+  retired.add(key(x));
+  const o=nodes.get(x.symbol);if(o){o.a.remove();nodes.delete(x.symbol)}
+ }
+ const rows=incoming.filter(x=>x.status!=='INVALIDATED');
+ const symbols=new Set(rows.map(x=>x.symbol)),t=now();
  const cycle=d.decision_cycle;
  if(displayedCycle!==cycle){
   for(const [sym,o] of nodes)if(o.decisionCycle!==cycle){o.a.remove();nodes.delete(sym)}
@@ -181,7 +189,7 @@ function render(d){
  }
  for(const k of retired)if(Number(k.split('|')[1])+60<=t)retired.delete(k);
  // Reserve only vacant slots for briefly missing cards; never keep their levels.
- const count={1:d.bullish.length,[-1]:d.bearish.length};
+ const count={1:rows.filter(x=>x.direction===1).length,[-1]:rows.filter(x=>x.direction===-1).length};
  for(const [sym,o] of nodes)if(!symbols.has(sym)){
   o.missingSince??=t;
   const side=o.data.direction;
