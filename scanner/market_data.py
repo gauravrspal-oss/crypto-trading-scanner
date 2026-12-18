@@ -90,6 +90,35 @@ def frames(history, now):
                          close=trades[-1]['close'], volume=sum(x['volume'] for x in trades)))
     return closed[-45:], five, history.get(edge)
 
+def trend_15m(five):
+    """Classify six complete UTC-aligned 15-minute bars without another API call."""
+    if not five:
+        return None
+    end = len(five) - ((five[-1]['time'] + 300) % 900) // 300
+    bars = five[max(0, end - 18):end]
+    if len(bars) != 18 or bars[0]['time'] % 900:
+        return None
+    if any(right['time'] - left['time'] != 300 for left, right in zip(bars, bars[1:])):
+        return None
+    if not any(row['volume'] > 0 for row in bars):
+        return None
+    grouped = []
+    for i in range(0, 18, 3):
+        block = bars[i:i+3]
+        traded = [row for row in block if row['volume'] > 0] or block
+        grouped.append((max(row['high'] for row in traded),
+                        min(row['low'] for row in traded), traded[-1]['close']))
+    prior, recent = grouped[:3], grouped[3:]
+    high_shift = max(h for h, _, _ in recent) - max(h for h, _, _ in prior)
+    low_shift = min(l for _, l, _ in recent) - min(l for _, l, _ in prior)
+    close_shift = recent[-1][2] - prior[-1][2]
+    if min(high_shift, low_shift, close_shift) > 0:
+        return 'up'
+    if max(high_shift, low_shift, close_shift) < 0:
+        return 'down'
+    return 'sideways'
+
+
 def range_since(history, forming, decision_start, now):
     """Return the full traded range from a decision candle through the forming bar."""
     edge = minute(now)

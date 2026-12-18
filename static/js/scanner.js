@@ -22,7 +22,7 @@ const STATUS_POLL_MS=4000;
 const fmt=n=>Number.isFinite(n)?Number(n.toPrecision(9)).toString():'—';
 const hms=t=>new Date(t*1000).toLocaleTimeString([],{hour12:false});
 const countdown=seconds=>Math.floor(seconds/60)+'m '+String(seconds%60).padStart(2,'0')+'s';
-let active=false, paused=false, filter='all', generation=0, reply=null, server=0, mark=0, wall=0, displayedCycle=null;
+let active=false, paused=false, filter='ready', generation=0, reply=null, server=0, mark=0, wall=0, displayedCycle=null;
 let snapshotHold=false;
 let socket=null, subscriptions='', timer, controller, backoff=0, lastMessage=0, nextSocket=0;
 const now=()=>server+Math.max(0,performance.now()-mark,Date.now()-wall)/1000;
@@ -120,6 +120,7 @@ function create(x){
  const badge=make('span','badge'),quote=make('span','quote'),age=make('span','age'),line=make('div','row prices');
  title.append(side,make('h2','',x.symbol));head.append(title,badge);line.append(quote,age);
  const stats=make('div','metrics'),pressure=make('div','age'),levels=make('div','levels'),note=make('p','note'),links=make('div','links');
+ const trend=make('div','age'),setup=make('div','setup-details');
  const chart=document.createElementNS('http://www.w3.org/2000/svg','svg');
  chart.setAttribute('class','chart');chart.setAttribute('viewBox','0 0 320 99');chart.setAttribute('preserveAspectRatio','none');
  chart.setAttribute('aria-label','30 one-minute closing prices');
@@ -127,10 +128,11 @@ function create(x){
  const url='https://www.delta.exchange'+path,appLink=make('a','','Open in Delta ↗'),web=make('a','','Website ↗');
  appLink.href=/Android/i.test(navigator.userAgent)?'intent://www.delta.exchange'+path+'#Intent;scheme=https;package=com.deltaexchangeindia;S.browser_fallback_url='+encodeURIComponent(url)+';end':url;
  web.href=url;web.target='_blank';web.rel='noopener noreferrer';links.append(appLink,web);
- a.append(head,line,chart,stats,pressure,levels,note,links);
- return {a,side,badge,quote,age,chart,levels,note,pressure,links,
-  score:metric(stats,'Strength'),volume:metric(stats,'Rel. volume'),atr:metric(stats,'5m ATR'),
-  entry:metric(levels,'Simulated entry'),stop:metric(levels,'Stop'),target:metric(levels,'Target')};
+ a.append(head,line,trend,chart,stats,pressure,levels,note,links);
+ const entry=metric(levels,'Simulated entry'),stop=metric(levels,'Stop'),target=metric(levels,'Target');
+ levels.append(setup);
+ return {a,side,badge,quote,age,trend,chart,levels,note,pressure,links,setup,entry,stop,target,
+  score:metric(stats,'Strength'),volume:metric(stats,'Rel. volume'),atr:metric(stats,'5m ATR')};
 }
 function graph(o,x,valid){
  const id=[x.candle_close,x.direction,x.price,valid,x.stop,x.target].join('|');
@@ -165,6 +167,15 @@ function showQuote(o,v,t,dir,inactiveInReady,terminal){
   o.age.textContent=v.refreshing?'Refreshing data':Math.max(0,Math.floor(t-o.data.candle_close))+'s since close';
  }
 }
+function setupDetails(x,price,limits,costRate){
+ const a=x.atr,d=x.direction,ref=x.price,lo=Math.min(x.stop,x.target),hi=Math.max(x.stop,x.target);
+ const low=Math.max(lo,ref-(d===1?limits.against:limits.chase)*a,x.mean-2.5*a);
+ const high=Math.min(hi,ref+(d===1?limits.chase:limits.against)*a,x.mean+2.5*a);
+ const band=low<=high?'Entry band '+fmt(low)+' – '+fmt(high):'';
+ const cost=price*costRate,risk=d*(price-x.stop)+cost,reward=d*(x.target-price)-cost;
+ const ratio=Number.isFinite(costRate)&&risk>0?'Est. net R/R '+(reward/risk).toFixed(2)+'×':'';
+ return [band,ratio].filter(Boolean).join(' · ');
+}
 function display(){
  if(!reply)return;
  let shown=0,live=0;const t=now();
@@ -182,7 +193,7 @@ function display(){
   if(!v.refreshing&&tape.get(x.symbol)?.time>t-6)live++;
   if(!v.refreshing)fresh++;
   const inactiveInReady=filter==='ready'&&keep&&!v.ready;
-  o.a.hidden=filter==='ready'?!(v.ready||keep):v.status==='INVALIDATED'||!(filter==='all'||filter===dir);
+  o.a.hidden=filter==='ready'?!v.ready:v.status==='INVALIDATED'||!(filter==='all'||filter===dir);
   o.links.hidden=historical||inactiveInReady||terminal;
   if(!o.a.hidden)shown++;
   o.badge.className=v.ready?'badge ready':'badge';
@@ -190,6 +201,7 @@ function display(){
   showQuote(o,v,t,dir,inactiveInReady,terminal);
   o.levels.hidden=!v.ready;
   o.entry.textContent=v.ready?fmt(v.price):'';o.stop.textContent=v.ready?fmt(x.stop):'';o.target.textContent=v.ready?fmt(x.target):'';
+  o.setup.textContent=v.ready?setupDetails(x,v.price,reply.limits,reply.round_trip_cost):'';
   o.note.textContent=v.ready?'Ref. '+fmt(x.price)+' · Expires in '+Math.max(0,Math.ceil(x.expires-t))+'s':
    v.status==='INVALIDATED'?'Setup invalidated · '+(v.reason||'Stop or target already reached'):
    historical?'Waiting for fresh data · Previous scan':v.reason||(v.refreshing?'Refreshing market data':'Waiting for a confirmed entry');
@@ -200,7 +212,8 @@ function display(){
  el('feed').textContent=(live?'· Streaming quotes':'· Server checks')+
   (historical?' · Showing last scan':remaining?' · Next decision in '+countdown(remaining):' · Updating decisions');
  // Normal gaps between decisions are shown by the countdown, not as an empty-state banner.
- const emptyMessage=reply.error||(!shown&&nodes.size&&filter!=='all'?'No cards match this filter.':'');
+ const emptyMessage=reply.error||(filter==='ready'?(historical||reply.running?'Checking for fresh setups…':'No READY setups right now. See All for watch candidates.'):
+  !shown&&nodes.size&&filter!=='all'?'No cards match this filter.':'');
  el('empty').hidden=shown>0||!emptyMessage;
  if(emptyMessage)el('empty').textContent=emptyMessage;
 }
@@ -235,6 +248,7 @@ function render(d){
  for(const x of rows){
   let o=nodes.get(x.symbol);if(!o){o=create(x);nodes.set(x.symbol,o)}
   o.data=x;o.decisionCycle=cycle;o.missingSince=null;o.a.className=x.direction===1?'long':'short';o.side.textContent=x.direction===1?'LONG WATCH':'SHORT WATCH';
+  o.trend.textContent='15m trend: '+({up:'Up',down:'Down',sideways:'Sideways'}[x.trend_15m]||'Unavailable');
   o.pressure.textContent='Volume pressure '+(x.pressure>0?'+':'')+x.pressure;
   o.score.textContent=x.score+'/100';o.volume.textContent=x.spike+'×';o.atr.textContent=x.volatility+'%';
  }

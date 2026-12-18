@@ -10,9 +10,9 @@ import requests
 
 from .config import (
     ACTIVE_SECS, AGAINST, CHASE, DECISION_SECS, MAX_MARKETS, MAX_SPREAD,
-    PULLBACK, REFRESH_SECS,
+    PULLBACK, REFRESH_SECS, ROUND_TRIP_COST,
 )
-from .market_data import frames, history_for, minute, num, range_since, tickers
+from .market_data import frames, history_for, minute, num, range_since, tickers, trend_15m
 from .signals import choose, confirm_ready, evaluate, expire, hold, validate
 
 def assess(symbol, cache=None):
@@ -20,7 +20,7 @@ def assess(symbol, cache=None):
     bars, start = history_for(symbol, cache)
     one, five, forming = frames(bars, start)
     plan = evaluate(one, five)
-    plan['symbol'] = symbol
+    plan.update(symbol=symbol, trend_15m=trend_15m(five))
     # Do not promote a partially formed bar on the next refresh.
     bars.pop(minute(start), None)
     return plan, bars, forming, start
@@ -229,6 +229,6 @@ class Scanner:
         return dict(version=6, server_time=now, asof=asof, selected=size, analyzed=good,
                     processed=n, failed=n-good, running=n<size or not size, error=error,
                     decision_cycle=decision_cycle, next_decision_at=next_decision_at,
-                    decision_seconds=DECISION_SECS,
+                    decision_seconds=DECISION_SECS, round_trip_cost=ROUND_TRIP_COST,
                     bullish=bullish, bearish=bearish,
                     limits=dict(against=AGAINST, chase=CHASE, pullback=PULLBACK, spread=MAX_SPREAD))

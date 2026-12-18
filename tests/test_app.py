@@ -65,7 +65,8 @@ class TimingTest(unittest.TestCase):
         self.assertIn('>Auto-refresh on</span>', html)
         self.assertIn('active=true;startOrPause();', script)
         self.assertIn('Paused in background', script)
-        self.assertIn("v.status==='CHECKING'", script)
+        self.assertIn("filter='ready'", script)
+        self.assertIn('data-filter="ready" aria-pressed="true"', html)
         self.assertIn('STATUS_POLL_MS=4000', script)
         self.assertNotIn('Start scan', html)
         self.assertNotIn('Refresh now', html)
@@ -283,6 +284,29 @@ class TimingTest(unittest.TestCase):
         self.assertEqual(five[-1]['volume'],160)
         self.assertLess(five[-1]['high'],101)
         self.assertGreater(five[-1]['low'],99)
+
+    def test_15m_context_uses_only_completed_aligned_bars(self):
+        for direction, expected in ((1, 'up'), (-1, 'down'), (0, 'sideways')):
+            with self.subTest(direction=direction):
+                _, _, rows = sample(direction)
+                _, five, _ = market_data.frames(rows, EDGE + 1)
+                self.assertEqual(market_data.trend_15m(five), expected)
+                incomplete = [dict(five[-1], time=EDGE + offset, high=1000, low=1, close=499)
+                              for offset in (0, 300)]
+                self.assertEqual(market_data.trend_15m(five + incomplete), expected)
+        self.assertIsNone(market_data.trend_15m(five[-10:]))
+        self.assertIsNone(market_data.trend_15m(five[:-3] + five[-2:]))
+        self.assertIsNone(market_data.trend_15m([dict(row, volume=0) for row in five]))
+
+    def test_15m_is_context_not_an_entry_gate(self):
+        plan, forming, rows = sample()
+        with patch.object(service, 'history_for', return_value=(rows, EDGE + 1)):
+            assessed, _, _, _ = assess('TESTUSD')
+        self.assertEqual(assessed['trend_15m'], 'up')
+        for trend in ('up', 'down', 'sideways', None):
+            self.assertEqual(signals.validate(dict(plan, trend_15m=trend),
+                                              ticker(), forming, EDGE + 1, EDGE + 2)['status'],
+                             'LONG READY')
 
     def test_range_since_aggregates_all_candles_and_rejects_gaps(self):
         def candle(timestamp, low, high):

@@ -4,7 +4,7 @@ from __future__ import annotations
 import statistics as st
 
 from .config import (
-    AGAINST, CHASE, FRESH_SECS, MAX_SPREAD, PULLBACK, READY_CONFIRMATIONS, SHORTLIST,
+    AGAINST, CHASE, FRESH_SECS, MAX_SPREAD, PULLBACK, READY_CONFIRMATIONS, ROUND_TRIP_COST, SHORTLIST,
 )
 from .market_data import atr, minute, num, seconds
 
@@ -47,7 +47,7 @@ def evaluate(c, m):
     else:
         stop = max(max(x['high'] for x in c[-5:]) + .2*a, price+a)
     risk = abs(price-stop)
-    cost = price*.002
+    cost = price * ROUND_TRIP_COST
     target = price + d*(1.5*(risk+cost)+cost)
     blocked = risk > 3.5*a or cost > risk or min(stop, target) <= 0 or not d
     if blocked:
