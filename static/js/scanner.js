@@ -126,7 +126,7 @@ function create(x){
  appLink.href=/Android/i.test(navigator.userAgent)?'intent://www.delta.exchange'+path+'#Intent;scheme=https;package=com.deltaexchangeindia;S.browser_fallback_url='+encodeURIComponent(url)+';end':url;
  web.href=url;web.target='_blank';web.rel='noopener noreferrer';links.append(appLink,web);
  a.append(head,line,chart,stats,pressure,levels,note,links);
- return {a,side,badge,quote,age,chart,levels,note,pressure,
+ return {a,side,badge,quote,age,chart,levels,note,pressure,links,
   score:metric(stats,'Strength'),volume:metric(stats,'Rel. volume'),atr:metric(stats,'5m ATR'),
   entry:metric(levels,'Simulated entry'),stop:metric(levels,'Stop'),target:metric(levels,'Target')};
 }
@@ -144,29 +144,35 @@ function graph(o,x,valid){
  for(const [v,c] of levels)draw('0,'+y(v)+' 320,'+y(v),c,true);
  draw(vals.map((v,i)=>(i*320/(vals.length-1))+','+y(v)).join(' '),'var(--accent)',false);
 }
+// Keep previously confirmed cards visible in Ready for this decision cycle only.
+function keepInReady(o,t){
+ return o.readyCycle!=null&&o.readyCycle===displayedCycle&&t<reply.next_decision_at;
+}
 function display(){
  if(!reply)return;
  let shown=0,live=0;const t=now();
  let fresh=0;
  for(const [symbol,o] of nodes){
-  if(o.missingSince!=null&&t-o.missingSince>=WATCH_GRACE){o.a.remove();nodes.delete(symbol);continue}
+  const keep=keepInReady(o,t);
+  if(!keep&&o.missingSince!=null&&t-o.missingSince>=WATCH_GRACE){o.a.remove();nodes.delete(symbol);continue}
   const x=o.data, v=presentation(o,t), dir=x.direction===1?'long':'short';
-  if(v.status==='INVALIDATED'||v.status==='EXPIRED'){
-   if(v.status==='INVALIDATED')retired.add(key(x));
-   o.a.remove();nodes.delete(symbol);continue
-  }
+  const terminal=v.status==='INVALIDATED'||v.status==='EXPIRED';
+  if(v.ready)o.readyCycle=displayedCycle;
+  if(terminal&&!keep){o.a.remove();nodes.delete(symbol);continue}
   if(!v.refreshing&&tape.get(x.symbol)?.time>t-6)live++;
   if(!v.refreshing)fresh++;
-  const readyCandidate=v.ready||v.status==='CHECKING';
-  o.a.hidden=!(filter==='all'||filter===dir||filter==='ready'&&readyCandidate);
+  const inactiveInReady=filter==='ready'&&keep&&!v.ready;
+  o.a.hidden=filter==='ready'?!(v.ready||keep):terminal||!(filter==='all'||filter===dir);
+  o.links.hidden=inactiveInReady||terminal;
   if(!o.a.hidden)shown++;
   o.badge.className='badge '+(v.ready?'ready':['EXPIRED','INVALIDATED'].includes(v.status)?'stop':'');
   o.badge.textContent=v.status;
-  o.quote.textContent=(dir==='long'?'Ask  ':'Bid  ')+fmt(v.price);
+  o.quote.textContent=(dir==='long'?'Ask  ':'Bid  ')+fmt(inactiveInReady?null:v.price);
   o.age.textContent=v.refreshing?'Refreshing data':Math.max(0,Math.floor(t-x.candle_close))+'s since close';
   o.levels.hidden=!v.ready;
   o.entry.textContent=v.ready?fmt(v.price):'';o.stop.textContent=v.ready?fmt(x.stop):'';o.target.textContent=v.ready?fmt(x.target):'';
-  o.note.textContent=v.ready?'Ref. '+fmt(x.price)+' · Expires in '+Math.max(0,Math.ceil(x.expires-t))+'s':v.reason;
+  o.note.textContent=v.ready?'Ref. '+fmt(x.price)+' · Expires in '+Math.max(0,Math.ceil(x.expires-t))+'s':
+   inactiveInReady?'Not ready for entry'+(v.reason?' · '+v.reason:''):v.reason;
   graph(o,x,v.ready);
  }
  el('light').className=fresh?'ok':'';
@@ -180,23 +186,25 @@ function display(){
 }
 function render(d){
  reply=d;
- const incoming=[...d.bullish,...d.bearish];
- for(const x of incoming)if(x.status==='INVALIDATED'||x.status==='EXPIRED'){
-  if(x.status==='INVALIDATED')retired.add(key(x));
-  const o=nodes.get(x.symbol);if(o){o.a.remove();nodes.delete(x.symbol)}
- }
- const rows=incoming.filter(x=>x.status!=='INVALIDATED'&&x.status!=='EXPIRED');
- const symbols=new Set(rows.map(x=>x.symbol)),t=now();
- const cycle=d.decision_cycle;
+ const incoming=[...d.bullish,...d.bearish],t=now(),cycle=d.decision_cycle;
  if(displayedCycle!==cycle){
   for(const [sym,o] of nodes)if(o.decisionCycle!==cycle){o.a.remove();nodes.delete(sym)}
   displayedCycle=cycle;
  }
+ for(const x of incoming)if(x.status==='INVALIDATED'||x.status==='EXPIRED'){
+  if(x.status==='INVALIDATED')retired.add(key(x));
+  const o=nodes.get(x.symbol);
+  if(o&&keepInReady(o,t))o.data=x;
+  else if(o){o.a.remove();nodes.delete(x.symbol)}
+ }
+ const rows=incoming.filter(x=>x.status!=='INVALIDATED'&&x.status!=='EXPIRED');
+ const symbols=new Set(rows.map(x=>x.symbol));
  for(const k of retired)if(Number(k.split('|')[1])+60<=t)retired.delete(k);
  // Reserve only vacant slots for briefly missing cards; never keep their levels.
  const count={1:rows.filter(x=>x.direction===1).length,[-1]:rows.filter(x=>x.direction===-1).length};
  for(const [sym,o] of nodes)if(!symbols.has(sym)){
   o.missingSince??=t;
+  if(keepInReady(o,t))continue;
   const side=o.data.direction;
   if(count[side]>=4||t-o.missingSince>=WATCH_GRACE){o.a.remove();nodes.delete(sym)}
   else count[side]++;
@@ -210,7 +218,9 @@ function render(d){
  let i=0;
  for(const x of rows){
   const o=nodes.get(x.symbol),pos=el('grid').children[i++];
-  if(o&&o.a!==pos)el('grid').insertBefore(o.a,pos||null)
+  if(!o)continue;
+  if(filter==='ready'){if(!o.a.parentNode)el('grid').append(o.a)}
+  else if(o.a!==pos)el('grid').insertBefore(o.a,pos||null)
  }
  const progress=d.selected?d.processed/d.selected:0;
  el('bar').style.width=(progress*100)+'%';
