@@ -173,8 +173,10 @@ function display(){
  const remaining=Math.max(0,Math.ceil(reply.next_decision_at-t));
  el('feed').textContent=(live?'· Streaming quotes':'· Server checks')+
   (remaining?' · Next decision in '+countdown(remaining):' · Updating decisions');
- el('empty').hidden=shown>0;
- if(!shown)el('empty').textContent=reply.error||(reply.running?'Scanning markets; no confirmed setup yet.':!nodes.size?'No confirmed setup. Monitoring the market…':'No matching setups. Monitoring the market…');
+ // Normal gaps between decisions are shown by the countdown, not as an empty-state banner.
+ const emptyMessage=reply.error||(!shown&&nodes.size&&filter!=='all'?'No cards match this filter.':'');
+ el('empty').hidden=shown>0||!emptyMessage;
+ if(emptyMessage)el('empty').textContent=emptyMessage;
 }
 function render(d){
  reply=d;
